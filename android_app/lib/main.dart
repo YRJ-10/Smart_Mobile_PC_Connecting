@@ -215,6 +215,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   StreamSubscription<WebRtcMediaCommand>? _mediaCommandSubscription;
   MediaState _mediaState = const MediaState();
   WebRtcVideoRenderState _videoRenderState = const WebRtcVideoRenderState();
+  List<PcDisplay> _availableDisplays = const [];
+  PcDisplay? _selectedDisplay;
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
   Future<void> _mediaRuntimeSerial = Future<void>.value();
   String? _mediaContextKey;
@@ -382,7 +384,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await lifecycle.setAppLifecycleState(_appLifecycleState);
       }
       if (resumeAudio) await engine.startAudio();
-      if (resumeMirror) await lifecycle.setVisible(true);
+      if (resumeMirror) {
+        await lifecycle.setVisible(true, displayId: _selectedDisplay?.id);
+      }
       if (mounted && !_disposing) setState(() {});
       return engine;
     } catch (_) {
@@ -422,6 +426,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _handleVideoRenderState(WebRtcVideoRenderState state) {
     _videoRenderState = state;
     if (!mounted || _disposing) return;
+    if (state.hasFrame &&
+        state.width > 0 &&
+        state.height > 0 &&
+        _tabIndex == _mirrorTab) {
+      final targetOrientation = state.height > state.width
+          ? MirrorOrientation.portrait
+          : MirrorOrientation.landscape;
+      unawaited(_mirrorSystemUi.setOrientation(targetOrientation));
+    }
     setState(() {
       if (state.hasFrame) _mirrorStatus = 'Mirror receiving';
     });
@@ -2405,6 +2418,219 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<List<PcDisplay>> _fetchPcDisplays() async {
+    try {
+      final response = await _getJson('/api/media/displays', authorized: true);
+      final rawList = response['displays'];
+      if (rawList is! List) return const [];
+      final displays = <PcDisplay>[];
+      for (var i = 0; i < rawList.length; i += 1) {
+        final parsed = PcDisplay.tryParse(rawList[i], fallbackIndex: i + 1);
+        if (parsed != null) displays.add(parsed);
+      }
+      return displays;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<PcDisplay?> _showDisplayPickerDialog(
+    List<PcDisplay> displays, {
+    String? currentDisplayId,
+  }) async {
+    return showDialog<PcDisplay>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _panelColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: _panelBorder, width: 1.2),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.monitor_rounded, color: _accentSoft, size: 22),
+            SizedBox(width: 10),
+            Text(
+              'Pilih Monitor',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360, maxHeight: 340),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final display in displays) ...[
+                  _buildDisplayOptionTile(
+                    context,
+                    display,
+                    selected: display.id == currentDisplayId,
+                  ),
+                  if (display != displays.last) const SizedBox(height: 8),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(null),
+            child: const Text('Batal', style: TextStyle(color: _mutedText)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDisplayOptionTile(
+    BuildContext context,
+    PcDisplay display, {
+    required bool selected,
+  }) {
+    final orientationLabel = display.isPortrait ? 'Portrait' : 'Landscape';
+    final resolution = display.width > 0 && display.height > 0
+        ? '${display.width} × ${display.height}'
+        : '';
+    final detail = resolution.isNotEmpty
+        ? '$resolution • $orientationLabel'
+        : orientationLabel;
+    final showHardwareName = display.name.isNotEmpty &&
+        display.name.toLowerCase() != 'monitor ${display.index}';
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => Navigator.of(context).pop(display),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? _accentSoft.withValues(alpha: 0.14)
+                : const Color(0xFF141B20),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected ? _accentSoft : _panelBorder,
+              width: selected ? 1.4 : 1.0,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                display.isPortrait
+                    ? Icons.stay_current_portrait_rounded
+                    : Icons.monitor_rounded,
+                color: selected ? _accentSoft : Colors.white70,
+                size: 24,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      display.shortLabel,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (showHardwareName)
+                      Text(
+                        display.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                    Text(
+                      detail,
+                      style: const TextStyle(
+                        color: _mutedText,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected)
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: _accentSoft,
+                  size: 20,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _switchMirrorDisplay() async {
+    final displays = await _fetchPcDisplays();
+    if (!mounted) return;
+    if (displays.isNotEmpty) {
+      setState(() => _availableDisplays = displays);
+    }
+    if (displays.length <= 1) {
+      _showSnack('Hanya 1 monitor yang terdeteksi di PC');
+      return;
+    }
+    final picked = await _showDisplayPickerDialog(
+      displays,
+      currentDisplayId: _selectedDisplay?.id,
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      _availableDisplays = displays;
+      _selectedDisplay = picked;
+      _mirrorStatus = 'Connecting mirror';
+    });
+    await _mirrorSystemUi.setOrientation(
+      picked.isPortrait
+          ? MirrorOrientation.portrait
+          : MirrorOrientation.landscape,
+    );
+    unawaited(
+      _queueMediaRuntime(() async {
+        try {
+          await _ensureMediaRuntimeInternal();
+          await _mirrorLifecycle?.selectDisplay(picked.id);
+        } catch (error) {
+          if (mounted) {
+            setState(() => _mirrorStatus = 'Mirror failed: $error');
+          }
+        }
+      }),
+    );
+  }
+
+  void _sendMirrorCommand(Map<String, Object?> command) {
+    final type = command['type'];
+    final bounds = _selectedDisplay?.bounds;
+    if (bounds != null &&
+        (type == 'TOUCH_DOWN' ||
+            type == 'TOUCH_MOVE' ||
+            type == 'TOUCH_UP')) {
+      _sendRemoteCommand({
+        ...command,
+        'display_bounds': bounds.toJson(),
+      });
+      return;
+    }
+    _sendRemoteCommand(command);
+  }
+
   Future<void> _setTabIndex(int index) async {
     if (index < _actionsTab || index > _connectTab) return;
 
@@ -2420,14 +2646,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         });
         return;
       }
-      await _mirrorSystemUi.enter();
-      setState(() => _tabIndex = index);
-      setState(() => _mirrorStatus = 'Connecting mirror');
+
+      final displays = await _fetchPcDisplays();
+      if (!mounted) return;
+
+      PcDisplay? chosen;
+      if (displays.length > 1) {
+        chosen = await _showDisplayPickerDialog(
+          displays,
+          currentDisplayId: _selectedDisplay?.id,
+        );
+        if (!mounted || chosen == null) return;
+      } else if (displays.length == 1) {
+        chosen = displays.first;
+      }
+
+      final targetOrientation = (chosen?.isPortrait ?? false)
+          ? MirrorOrientation.portrait
+          : MirrorOrientation.landscape;
+      await _mirrorSystemUi.enter(orientation: targetOrientation);
+      if (!mounted) return;
+      setState(() {
+        _availableDisplays = displays;
+        _selectedDisplay = chosen;
+        _tabIndex = index;
+        _mirrorStatus = 'Connecting mirror';
+      });
       unawaited(
         _queueMediaRuntime(() async {
           try {
             await _ensureMediaRuntimeInternal();
-            await _mirrorLifecycle?.setVisible(true);
+            await _mirrorLifecycle?.setVisible(true, displayId: chosen?.id);
           } catch (error) {
             if (mounted) {
               setState(() => _mirrorStatus = 'Mirror failed: $error');
@@ -4066,6 +4315,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       renderer: renderer.renderer,
       renderState: _videoRenderState,
       mediaState: _mediaState,
+      selectedDisplay: _selectedDisplay,
+      displayCount: _availableDisplays.length,
+      onSwitchDisplay: _availableDisplays.length > 1
+          ? () => unawaited(_switchMirrorDisplay())
+          : null,
       onExit: () => unawaited(_exitMirrorPage()),
       onRestartServer: _confirmAndRestartServer,
       onRetry: () {
@@ -4074,7 +4328,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           unawaited(_queueMediaRuntime(lifecycle.retry));
         }
       },
-      onSendCommand: _sendRemoteCommand,
+      onSendCommand: _sendMirrorCommand,
     );
   }
 }

@@ -5,6 +5,7 @@ const SESSION_ROUTE = /^\/api\/media\/sessions\/([0-9a-f-]+)(?:\/(signals|status
 
 export function isMediaSignalingRoute(pathname) {
   return pathname === `${MEDIA_ROOT}/capabilities` ||
+    pathname === `${MEDIA_ROOT}/displays` ||
     pathname === `${MEDIA_ROOT}/sessions` ||
     SESSION_ROUTE.test(pathname);
 }
@@ -23,6 +24,11 @@ export async function handleMediaSignalingRequest({
   try {
     if (req.method === "GET" && route === `${MEDIA_ROOT}/capabilities`) {
       sendJson(res, 200, { ok: true, capabilities: signaling.capabilities() });
+      return;
+    }
+
+    if (req.method === "GET" && route === `${MEDIA_ROOT}/displays`) {
+      sendJson(res, 200, { ok: true, displays: signaling.displays() });
       return;
     }
 

@@ -98,14 +98,30 @@ def execute_command(cmd):
         execute_media_action(str(cmd.get("action", "")))
     elif action_type in ("TOUCH_DOWN", "TOUCH_MOVE", "TOUCH_UP"):
         require_pyautogui()
-        screen_width, screen_height = pyautogui.size()
-        x = int(float(cmd.get("rx", 0.5)) * screen_width)
-        y = int(float(cmd.get("ry", 0.5)) * screen_height)
-        pyautogui.moveTo(x, y)
+        if "rx" in cmd and "ry" in cmd:
+            rx = max(0.0, min(1.0, float(cmd.get("rx", 0.5))))
+            ry = max(0.0, min(1.0, float(cmd.get("ry", 0.5))))
+            bounds = cmd.get("display_bounds")
+            if (
+                isinstance(bounds, dict)
+                and float(bounds.get("width", 0)) > 0
+                and float(bounds.get("height", 0)) > 0
+            ):
+                origin_x = int(round(float(bounds.get("x", 0))))
+                origin_y = int(round(float(bounds.get("y", 0))))
+                width = int(round(float(bounds.get("width", 0))))
+                height = int(round(float(bounds.get("height", 0))))
+                x = origin_x + int(round(rx * max(width - 1, 1)))
+                y = origin_y + int(round(ry * max(height - 1, 1)))
+            else:
+                screen_width, screen_height = pyautogui.size()
+                x = int(rx * screen_width)
+                y = int(ry * screen_height)
+            ctypes.windll.user32.SetCursorPos(x, y)
         if action_type == "TOUCH_DOWN":
-            pyautogui.mouseDown(button="left")
+            ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)
         elif action_type == "TOUCH_UP":
-            pyautogui.mouseUp(button="left")
+            ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)
     elif action_type == "AUDIO_TOGGLE":
         if bool(cmd.get("enabled")):
             start_audio_stream(str(cmd.get("target_host", "")), int(cmd.get("port", 0)))

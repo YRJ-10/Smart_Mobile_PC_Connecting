@@ -15,6 +15,9 @@ class WebRtcMirrorView extends StatefulWidget {
     required this.onExit,
     required this.onRetry,
     this.onRestartServer,
+    this.selectedDisplay,
+    this.displayCount = 1,
+    this.onSwitchDisplay,
     this.onSendCommand,
   });
 
@@ -24,6 +27,9 @@ class WebRtcMirrorView extends StatefulWidget {
   final VoidCallback onExit;
   final VoidCallback onRetry;
   final VoidCallback? onRestartServer;
+  final PcDisplay? selectedDisplay;
+  final int displayCount;
+  final VoidCallback? onSwitchDisplay;
   final void Function(Map<String, Object?> command)? onSendCommand;
 
   @override
@@ -491,65 +497,79 @@ class _WebRtcMirrorViewState extends State<WebRtcMirrorView> {
                   onRestartServer: widget.onRestartServer,
                 ),
 
-              // Top Left: Back Button
+              // Top Bar: Back Button + Responsive Controls
               Positioned(
-                top: 20,
-                left: 20,
-                child: SafeArea(
-                  child: DecoratedBox(
-                    decoration: const BoxDecoration(
-                      color: Colors.black54,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Tooltip(
-                      message: 'Back',
-                      child: IconButton(
-                        icon: const Icon(Icons.arrow_back, color: Colors.white),
-                        onPressed: widget.onExit,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
-              // Top Right: Touch Control Toggle + Mirror Status
-              Positioned(
-                top: 20,
-                right: 20,
+                top: 12,
+                left: 12,
+                right: 12,
                 child: SafeArea(
                   child: Row(
-                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (widget.renderState.hasFrame) ...[
-                        if (_scale > 1.05) ...[
-                          _ZoomReset(
-                            scale: _scale,
-                            onReset: () {
-                              setState(() {
-                                _scale = 1.0;
-                                _panOffset = Offset.zero;
-                              });
-                            },
+                      DecoratedBox(
+                        decoration: const BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Tooltip(
+                          message: 'Back',
+                          child: IconButton(
+                            icon: const Icon(Icons.arrow_back, color: Colors.white),
+                            onPressed: widget.onExit,
                           ),
-                          const SizedBox(width: 8),
-                        ],
-                        _TouchToggle(
-                          enabled: _touchControlEnabled,
-                          onToggle: () {
-                            setState(() => _touchControlEnabled = !_touchControlEnabled);
-                          },
                         ),
-                        const SizedBox(width: 8),
-                        _KeyboardToggle(
-                          enabled: _keyboardOpen,
-                          onToggle: _toggleKeyboard,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.onSwitchDisplay != null &&
+                                    widget.displayCount > 1) ...[
+                                  _DisplaySwitchChip(
+                                    display: widget.selectedDisplay,
+                                    onTap: widget.onSwitchDisplay!,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                if (widget.renderState.hasFrame) ...[
+                                  if (_scale > 1.05) ...[
+                                    _ZoomReset(
+                                      scale: _scale,
+                                      onReset: () {
+                                        setState(() {
+                                          _scale = 1.0;
+                                          _panOffset = Offset.zero;
+                                        });
+                                      },
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  _TouchToggle(
+                                    enabled: _touchControlEnabled,
+                                    onToggle: () {
+                                      setState(() => _touchControlEnabled = !_touchControlEnabled);
+                                    },
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _KeyboardToggle(
+                                    enabled: _keyboardOpen,
+                                    onToggle: _toggleKeyboard,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                _MirrorStatus(
+                                  connected: widget.renderState.hasFrame,
+                                  width: widget.renderState.width,
+                                  height: widget.renderState.height,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                        const SizedBox(width: 8),
-                      ],
-                      _MirrorStatus(
-                        connected: widget.renderState.hasFrame,
-                        width: widget.renderState.width,
-                        height: widget.renderState.height,
                       ),
                     ],
                   ),
@@ -695,6 +715,69 @@ class _WebRtcMirrorViewState extends State<WebRtcMirrorView> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DisplaySwitchChip extends StatelessWidget {
+  const _DisplaySwitchChip({
+    required this.display,
+    required this.onTap,
+  });
+
+  final PcDisplay? display;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isPortrait = display?.isPortrait ?? false;
+    final label = display != null ? 'M${display!.index}' : 'Monitor';
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.54),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: const Color(0xFF8EDFD1),
+          width: 1.2,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isPortrait
+                      ? Icons.stay_current_portrait_rounded
+                      : Icons.monitor_rounded,
+                  color: const Color(0xFF8EDFD1),
+                  size: 16,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                const Icon(
+                  Icons.swap_horiz_rounded,
+                  color: Color(0xFF8EDFD1),
+                  size: 15,
+                ),
+              ],
+            ),
           ),
         ),
       ),

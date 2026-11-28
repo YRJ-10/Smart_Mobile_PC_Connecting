@@ -19,10 +19,21 @@ export class MediaSignalingService extends EventEmitter {
   #requestLog;
   #sessions = new Map();
   #workerReady = false;
+  #displaysProvider = null;
 
   constructor({ requestLog } = {}) {
     super();
     this.#requestLog = requestLog;
+  }
+
+  setDisplaysProvider(provider) {
+    this.#displaysProvider = typeof provider === "function" ? provider : null;
+  }
+
+  displays() {
+    if (!this.#displaysProvider) return [];
+    const list = this.#displaysProvider();
+    return Array.isArray(list) ? list : [];
   }
 
   state() {
@@ -77,6 +88,8 @@ export class MediaSignalingService extends EventEmitter {
       throw new MediaSignalingError("At least one media track is required");
     }
 
+    const displayId = optionalText(request.display_id, 128)?.trim() || null;
+
     this.stopDeviceSessions(owner, "replaced");
     const now = Date.now();
     const session = {
@@ -84,6 +97,7 @@ export class MediaSignalingService extends EventEmitter {
       device_id: owner,
       engine,
       tracks,
+      display_id: displayId,
       state: "negotiating",
       created_at_ms: now,
       last_seen_at_ms: now,
@@ -98,7 +112,8 @@ export class MediaSignalingService extends EventEmitter {
     this.#requestLog?.add("media_session_started", {
       device: owner,
       audio: tracks.audio,
-      video: tracks.video
+      video: tracks.video,
+      ...(displayId ? { display_id: displayId } : {})
     });
     this.emit("session-started", { ...summary, device_id: owner });
     return summary;
@@ -253,6 +268,7 @@ function publicSession(session) {
     session_id: session.id,
     engine: session.engine,
     tracks: { ...session.tracks },
+    ...(session.display_id ? { display_id: session.display_id } : {}),
     state: session.state,
     created_at_ms: session.created_at_ms,
     last_seen_at_ms: session.last_seen_at_ms

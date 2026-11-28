@@ -48,6 +48,8 @@ class WebRtcMediaEngine implements MediaEngine {
   MediaSignalingTransport? _signaling;
   WebRtcPeer? _peer;
   String? _sessionId;
+  String? _requestedDisplayId;
+  String? _sessionDisplayId;
   bool _sessionAudio = false;
   bool _sessionVideo = false;
   bool _audioRequested = false;
@@ -117,10 +119,14 @@ class WebRtcMediaEngine implements MediaEngine {
   }
 
   @override
-  Future<void> startVideo() {
+  Future<void> startVideo({String? displayId}) {
     return _enqueue(() async {
       _ensureReady();
       _cancelReconnect(resetAttempt: true);
+      if (displayId != null) {
+        final trimmed = displayId.trim();
+        _requestedDisplayId = trimmed.isEmpty ? null : trimmed;
+      }
       _videoRequested = true;
       await _reconcile();
     });
@@ -170,7 +176,8 @@ class WebRtcMediaEngine implements MediaEngine {
   Future<void> _reconcile() async {
     final alreadyMatches = _peer != null &&
         _sessionAudio == _audioRequested &&
-        _sessionVideo == _videoRequested;
+        _sessionVideo == _videoRequested &&
+        (!_videoRequested || _sessionDisplayId == _requestedDisplayId);
     if (alreadyMatches) return;
 
     if (_peer != null || _sessionId != null) {
@@ -187,6 +194,7 @@ class WebRtcMediaEngine implements MediaEngine {
     final signaling = _signaling!;
     final audio = _audioRequested;
     final video = _videoRequested;
+    final displayId = video ? _requestedDisplayId : null;
     _emit(
       MediaState(
         sessionPhase: MediaSessionPhase.starting,
@@ -194,13 +202,17 @@ class WebRtcMediaEngine implements MediaEngine {
         videoPhase: video ? MediaTrackPhase.starting : MediaTrackPhase.off,
         audioRequested: audio,
         videoRequested: video,
+        displayId: displayId,
       ),
     );
 
     try {
       await _ensureWebRtcAvailable(signaling);
-      final response =
-          await signaling.createSession(audio: audio, video: video);
+      final response = await signaling.createSession(
+        audio: audio,
+        video: video,
+        displayId: displayId,
+      );
       final session = _requiredMap(response, 'session');
       final sessionId = _requiredText(session, 'session_id');
       final generation = ++_generation;
@@ -208,6 +220,7 @@ class WebRtcMediaEngine implements MediaEngine {
       _sessionId = sessionId;
       _sessionAudio = audio;
       _sessionVideo = video;
+      _sessionDisplayId = displayId;
       _serverSequence = 0;
       _remoteDescriptionSet = false;
       _peerConnected = false;
@@ -232,6 +245,7 @@ class WebRtcMediaEngine implements MediaEngine {
           audioRequested: audio,
           videoRequested: video,
           sessionId: sessionId,
+          displayId: displayId,
         ),
       );
 
@@ -569,6 +583,7 @@ class WebRtcMediaEngine implements MediaEngine {
     }
     _peer = null;
     _sessionId = null;
+    _sessionDisplayId = null;
     _sessionAudio = false;
     _sessionVideo = false;
     _peerConnected = false;
@@ -647,6 +662,7 @@ class WebRtcMediaEngine implements MediaEngine {
       MediaState(
         audioRequested: _audioRequested,
         videoRequested: _videoRequested,
+        displayId: _videoRequested ? _requestedDisplayId : null,
       ),
     );
   }
@@ -661,6 +677,7 @@ class WebRtcMediaEngine implements MediaEngine {
             _videoRequested ? MediaTrackPhase.failed : MediaTrackPhase.off,
         audioRequested: _audioRequested,
         videoRequested: _videoRequested,
+        displayId: _videoRequested ? _requestedDisplayId : null,
         error: error.toString(),
       ),
     );

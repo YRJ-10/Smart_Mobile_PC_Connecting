@@ -7,6 +7,7 @@ export class ScreenVideoCapture {
     this.onSourceEnded = onSourceEnded;
     this.sourceStream = null;
     this.sourceTrack = null;
+    this.activeDisplayId = null;
     this.sessionTracks = new Map();
     this.startPromise = null;
   }
@@ -23,9 +24,18 @@ export class ScreenVideoCapture {
     };
   }
 
-  async acquire(sessionId) {
-    if (this.sessionTracks.has(sessionId)) return this.sessionTracks.get(sessionId);
-    await this.#ensureSource();
+  async acquire(sessionId, displayId = null) {
+    const normalizedDisplayId = displayId ? String(displayId).trim() : null;
+    if (
+      this.sessionTracks.has(sessionId) &&
+      this.activeDisplayId === normalizedDisplayId
+    ) {
+      return this.sessionTracks.get(sessionId);
+    }
+    if (this.active && this.activeDisplayId !== normalizedDisplayId) {
+      this.stop();
+    }
+    await this.#ensureSource(normalizedDisplayId);
     const track = this.sourceTrack.clone();
     track.contentHint = "motion";
     this.sessionTracks.set(sessionId, track);
@@ -46,13 +56,14 @@ export class ScreenVideoCapture {
     for (const track of this.sourceStream?.getTracks?.() ?? []) track.stop();
     this.sourceStream = null;
     this.sourceTrack = null;
+    this.activeDisplayId = null;
     this.startPromise = null;
   }
 
-  async #ensureSource() {
-    if (this.active) return;
+  async #ensureSource(displayId = null) {
+    if (this.active && this.activeDisplayId === displayId) return;
     if (this.startPromise) return this.startPromise;
-    this.startPromise = this.#startSource();
+    this.startPromise = this.#startSource(displayId);
     try {
       await this.startPromise;
     } finally {
@@ -60,7 +71,7 @@ export class ScreenVideoCapture {
     }
   }
 
-  async #startSource() {
+  async #startSource(displayId = null) {
     const stream = await this.getDisplayMedia({
       audio: false,
       video: {
@@ -82,6 +93,7 @@ export class ScreenVideoCapture {
     };
     this.sourceStream = stream;
     this.sourceTrack = videoTrack;
+    this.activeDisplayId = displayId;
   }
 }
 

@@ -33,7 +33,7 @@ void main() {
     expect(engine.state.sessionPhase, MediaSessionPhase.idle);
 
     await engine.startAudio();
-    expect(signaling.created, [(audio: true, video: false)]);
+    expect(signaling.created, [(audio: true, video: false, displayId: null)]);
     expect(peers.single.receiveOnly, [WebRtcMediaKind.audio]);
     expect(signaling.sent.single.signal['kind'], 'offer');
     expect(engine.state.sessionPhase, MediaSessionPhase.negotiating);
@@ -236,6 +236,35 @@ void main() {
     await engine.stopAudio();
     await engine.dispose();
   });
+
+  test('switching video displayId recreates session with selected display',
+      () async {
+    final signaling = FakeSignaling();
+    final peers = <FakePeer>[];
+    final engine = WebRtcMediaEngine(
+      signalingFactory: (_) => signaling,
+      audioPlayback: FakeAudioPlayback(),
+      videoPlayback: FakeVideoPlayback(),
+      peerFactory: () async {
+        final peer = FakePeer(peers.length + 1);
+        peers.add(peer);
+        return peer;
+      },
+    );
+
+    await engine.initialize(testContext);
+    await engine.startVideo(displayId: '101');
+    expect(signaling.created.last, (audio: false, video: true, displayId: '101'));
+    expect(engine.state.displayId, '101');
+
+    await engine.startVideo(displayId: '202');
+    expect(peers.first.closed, isTrue);
+    expect(signaling.created.last, (audio: false, video: true, displayId: '202'));
+    expect(engine.state.displayId, '202');
+
+    await engine.stopVideo();
+    await engine.dispose();
+  });
 }
 
 final testContext = TrustedPcMediaContext(
@@ -248,7 +277,7 @@ class FakeSignaling implements MediaSignalingTransport {
   FakeSignaling({this.mediaAvailable = true});
 
   final bool mediaAvailable;
-  final List<({bool audio, bool video})> created = [];
+  final List<({bool audio, bool video, String? displayId})> created = [];
   final List<({String sessionId, Map<String, dynamic> signal})> sent = [];
   final List<String> stopped = [];
   final Map<String, Completer<Map<String, dynamic>>> _polls = {};
@@ -272,11 +301,17 @@ class FakeSignaling implements MediaSignalingTransport {
   }
 
   @override
+  Future<Map<String, dynamic>> displays() async {
+    return {'ok': true, 'displays': <Map<String, dynamic>>[]};
+  }
+
+  @override
   Future<Map<String, dynamic>> createSession({
     required bool audio,
     required bool video,
+    String? displayId,
   }) async {
-    created.add((audio: audio, video: video));
+    created.add((audio: audio, video: video, displayId: displayId));
     return {
       'session': {'session_id': 'session-${created.length}'},
     };

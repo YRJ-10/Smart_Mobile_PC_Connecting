@@ -19,7 +19,7 @@ abstract interface class MediaEngine {
   Future<void> initialize(TrustedPcMediaContext context);
   Future<void> startAudio();
   Future<void> stopAudio();
-  Future<void> startVideo();
+  Future<void> startVideo({String? displayId});
   Future<void> stopVideo();
   Future<void> dispose();
 }

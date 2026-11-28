@@ -90,6 +90,7 @@ async function openSession(session) {
   sessions.set(sessionId, {
     peer,
     tracks: session.tracks,
+    displayId: session.display_id ? String(session.display_id) : null,
     audioTrack: null,
     videoTrack: null,
     videoStream: null,
@@ -232,7 +233,7 @@ async function attachScreenVideo(sessionId, session) {
   ));
   if (!transceiver) throw new Error("Android offer has no video transceiver");
 
-  const track = await screenVideo.acquire(sessionId);
+  const track = await screenVideo.acquire(sessionId, session.displayId);
   if (!isActiveSession(sessionId, session)) {
     screenVideo.release(sessionId);
     return false;

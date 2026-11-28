@@ -9,6 +9,9 @@ export class MediaSessionManager {
     this.#worker = worker;
     this.#requestLog = requestLog;
     signaling.setWorkerReady(Boolean(worker?.available));
+    if (typeof worker?.listDisplays === "function") {
+      signaling.setDisplaysProvider(() => worker.listDisplays());
+    }
     signaling.on("session-started", this.#onSessionStarted);
     signaling.on("client-signal", this.#onClientSignal);
     signaling.on("session-stopped", this.#onSessionStopped);

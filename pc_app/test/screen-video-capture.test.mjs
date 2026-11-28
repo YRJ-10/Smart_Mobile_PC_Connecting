@@ -80,6 +80,30 @@ test("unexpected source end reports affected sessions and releases clones", asyn
   assert.equal(capture.state().active, false);
 });
 
+test("switching display_id restarts capture source for the newly selected display", async () => {
+  const tracks = [];
+  let requests = 0;
+  const capture = new ScreenVideoCapture({
+    getDisplayMedia: async () => {
+      requests += 1;
+      const track = new FakeTrack("video", `source-${requests}`);
+      tracks.push(track);
+      return new FakeStream([track]);
+    }
+  });
+
+  const first = await capture.acquire("session-1", "101");
+  assert.equal(requests, 1);
+  assert.equal(tracks[0].stopped, false);
+
+  const second = await capture.acquire("session-2", "202");
+  assert.equal(requests, 2);
+  assert.equal(tracks[0].stopped, true);
+  assert.equal(first.stopped, true);
+  assert.equal(second.stopped, false);
+  capture.stop();
+});
+
 class FakeStream {
   constructor(tracks) {
     this.tracks = tracks;

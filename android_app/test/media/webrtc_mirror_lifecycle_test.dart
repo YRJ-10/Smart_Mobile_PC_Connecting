@@ -59,6 +59,20 @@ void main() {
     expect(engine.disposeCalls, 0);
     expect(() => lifecycle.setVisible(true), throwsStateError);
   });
+
+  test('selectDisplay switches active monitor while visible', () async {
+    final engine = FakeMediaEngine();
+    final lifecycle = WebRtcMirrorLifecycle(engine: engine);
+
+    await lifecycle.setVisible(true, displayId: '101');
+    expect(engine.state.displayId, '101');
+
+    await lifecycle.selectDisplay('202');
+    expect(engine.startVideoCalls, 2);
+    expect(engine.state.displayId, '202');
+
+    await lifecycle.dispose();
+  });
 }
 
 class FakeMediaEngine implements MediaEngine {
@@ -87,12 +101,14 @@ class FakeMediaEngine implements MediaEngine {
   }
 
   @override
-  Future<void> startVideo() async {
+  Future<void> startVideo({String? displayId}) async {
     startVideoCalls += 1;
     _state = _state.copyWith(
       sessionPhase: MediaSessionPhase.connected,
       videoPhase: MediaTrackPhase.on,
       videoRequested: true,
+      displayId: displayId,
+      clearDisplayId: displayId == null,
     );
   }
 

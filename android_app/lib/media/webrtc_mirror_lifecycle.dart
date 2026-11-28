@@ -11,16 +11,30 @@ class WebRtcMirrorLifecycle {
   bool _visible = false;
   bool _foreground = true;
   bool _disposed = false;
+  String? _displayId;
   Future<void> _serial = Future<void>.value();
 
   bool get visible => _visible;
   bool get foreground => _foreground;
+  String? get displayId => _displayId;
   bool get shouldStream => _visible && _foreground && !_disposed;
 
-  Future<void> setVisible(bool visible) {
+  Future<void> setVisible(bool visible, {String? displayId}) {
     _ensureNotDisposed();
     _visible = visible;
+    if (displayId != null) {
+      _displayId = displayId;
+    }
     return _enqueue(_reconcile);
+  }
+
+  Future<void> selectDisplay(String? displayId) {
+    _ensureNotDisposed();
+    _displayId = displayId;
+    return _enqueue(() async {
+      if (!shouldStream) return;
+      await _engine.startVideo(displayId: _displayId);
+    });
   }
 
   Future<void> setAppLifecycleState(AppLifecycleState state) {
@@ -34,7 +48,7 @@ class WebRtcMirrorLifecycle {
     return _enqueue(() async {
       if (!shouldStream) return;
       if (_engine.state.videoRequested) await _engine.stopVideo();
-      await _engine.startVideo();
+      await _engine.startVideo(displayId: _displayId);
     });
   }
 
@@ -49,8 +63,10 @@ class WebRtcMirrorLifecycle {
   }
 
   Future<void> _reconcile() async {
-    if (shouldStream && !_engine.state.videoRequested) {
-      await _engine.startVideo();
+    if (shouldStream &&
+        (!_engine.state.videoRequested ||
+            _engine.state.displayId != _displayId)) {
+      await _engine.startVideo(displayId: _displayId);
       return;
     }
     if (!shouldStream && _engine.state.videoRequested) {

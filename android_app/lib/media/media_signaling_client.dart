@@ -14,10 +14,12 @@ class MediaSignalingException implements Exception {
 
 abstract interface class MediaSignalingTransport {
   Future<Map<String, dynamic>> capabilities();
+  Future<Map<String, dynamic>> displays();
 
   Future<Map<String, dynamic>> createSession({
     required bool audio,
     required bool video,
+    String? displayId,
   });
 
   Future<Map<String, dynamic>> status(String sessionId);
@@ -57,16 +59,25 @@ class MediaSignalingClient implements MediaSignalingTransport {
   }
 
   @override
+  Future<Map<String, dynamic>> displays() {
+    return _request('GET', '/api/media/displays');
+  }
+
+  @override
   Future<Map<String, dynamic>> createSession({
     required bool audio,
     required bool video,
+    String? displayId,
   }) {
+    final normalizedDisplayId = displayId?.trim();
     return _request(
       'POST',
       '/api/media/sessions',
       body: {
         'engine': 'webrtc',
         'tracks': {'audio': audio, 'video': video},
+        if (normalizedDisplayId != null && normalizedDisplayId.isNotEmpty)
+          'display_id': normalizedDisplayId,
       },
     );
   }

@@ -124,12 +124,30 @@ test("stopping a session resolves pending long polls and removes state", async (
 
 test("media route matcher excludes unrelated protected APIs", () => {
   assert.equal(isMediaSignalingRoute("/api/media/capabilities"), true);
+  assert.equal(isMediaSignalingRoute("/api/media/displays"), true);
   assert.equal(isMediaSignalingRoute("/api/media/sessions"), true);
   assert.equal(
     isMediaSignalingRoute("/api/media/sessions/00000000-0000-0000-0000-000000000000/signals"),
     true
   );
   assert.equal(isMediaSignalingRoute("/api/clipboard"), false);
+});
+
+test("sessions retain optional display_id and expose displays from provider", () => {
+  const signaling = readySignaling();
+  signaling.setDisplaysProvider(() => [
+    { id: "101", index: 1, name: "Primary", primary: true, width: 1920, height: 1080, orientation: "landscape" },
+    { id: "202", index: 2, name: "Portrait", primary: false, width: 1080, height: 1920, orientation: "portrait" }
+  ]);
+
+  assert.equal(signaling.displays().length, 2);
+  assert.equal(signaling.displays()[1].orientation, "portrait");
+
+  const session = signaling.createSession("phone-1", {
+    tracks: { video: true },
+    display_id: "202"
+  });
+  assert.equal(session.display_id, "202");
 });
 
 function readySignaling() {

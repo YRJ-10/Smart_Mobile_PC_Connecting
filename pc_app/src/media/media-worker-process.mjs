@@ -26,6 +26,7 @@ export class MediaWorkerProcess extends EventEmitter {
   #stopping = false;
   #ipcAttached = false;
   #electronSession = null;
+  #targetDisplayId = null;
   #audioCaptureState = { active: false, sessions: 0, settings: null };
   #videoCaptureState = { active: false, sessions: 0, settings: null, encoding: null };
 
@@ -35,6 +36,37 @@ export class MediaWorkerProcess extends EventEmitter {
 
   get running() {
     return Boolean(this.#window && !this.#window.isDestroyed());
+  }
+
+  listDisplays() {
+    const displays = electronScreen.getAllDisplays();
+    const primaryId = electronScreen.getPrimaryDisplay().id;
+    const ordered = [...displays].sort((left, right) => {
+      if (left.id === primaryId && right.id !== primaryId) return -1;
+      if (right.id === primaryId && left.id !== primaryId) return 1;
+      if (left.bounds.x !== right.bounds.x) return left.bounds.x - right.bounds.x;
+      return left.bounds.y - right.bounds.y;
+    });
+
+    return ordered.map((display, idx) => {
+      const physicalBounds = resolvePhysicalBounds(display);
+      const orientation = physicalBounds.height > physicalBounds.width
+        ? "portrait"
+        : "landscape";
+      const label = String(display.label ?? "").trim();
+      return {
+        id: String(display.id),
+        index: idx + 1,
+        name: label || `Monitor ${idx + 1}`,
+        primary: display.id === primaryId,
+        width: physicalBounds.width,
+        height: physicalBounds.height,
+        rotation: Number(display.rotation ?? 0),
+        orientation,
+        scale_factor: Number(display.scaleFactor ?? 1),
+        bounds: physicalBounds
+      };
+    });
   }
 
   state() {
@@ -50,6 +82,10 @@ export class MediaWorkerProcess extends EventEmitter {
   async openSession(session) {
     const sessionId = String(session.session_id ?? "");
     if (!sessionId) throw new Error("Missing media session id");
+    if (session.tracks?.video) {
+      const requested = String(session.display_id ?? "").trim();
+      this.#targetDisplayId = requested || null;
+    }
     await this.start();
     if (this.#sessions.has(sessionId)) return;
     this.#sessions.add(sessionId);
@@ -68,6 +104,7 @@ export class MediaWorkerProcess extends EventEmitter {
   }
 
   async start() {
+    if (this.#stopTask) await this.#stopTask;
     if (this.#readyPromise) return this.#readyPromise;
     if (this.running) return;
 
@@ -170,8 +207,17 @@ export class MediaWorkerProcess extends EventEmitter {
           callback({});
           return;
         }
+        const targetId = this.#targetDisplayId;
         const primaryId = String(electronScreen.getPrimaryDisplay().id);
-        const source = sources.find((value) => value.display_id === primaryId) ?? sources[0];
+        let source = null;
+        if (targetId) {
+          source = sources.find(
+            (value) => String(value.display_id) === targetId || String(value.id) === targetId
+          ) ?? null;
+        }
+        if (!source) {
+          source = sources.find((value) => String(value.display_id) === primaryId) ?? sources[0];
+        }
         callback({
           video: request.videoRequested ? source : undefined,
           audio: request.audioRequested ? "loopback" : undefined
@@ -264,6 +310,33 @@ export class MediaWorkerProcess extends EventEmitter {
       encoding: null
     };
   }
+}
+
+function resolvePhysicalBounds(display) {
+  const scaleFactor = Number(display.scaleFactor ?? 1) || 1;
+  const fallback = {
+    x: Math.round(Number(display.bounds?.x ?? 0) * scaleFactor),
+    y: Math.round(Number(display.bounds?.y ?? 0) * scaleFactor),
+    width: Math.max(1, Math.round(Number(display.bounds?.width ?? display.size?.width ?? 0) * scaleFactor)),
+    height: Math.max(1, Math.round(Number(display.bounds?.height ?? display.size?.height ?? 0) * scaleFactor))
+  };
+
+  if (typeof electronScreen.dipToScreenRect === "function" && display.bounds) {
+    try {
+      const rect = electronScreen.dipToScreenRect(null, display.bounds);
+      if (rect && rect.width > 0 && rect.height > 0) {
+        return {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height)
+        };
+      }
+    } catch {
+      // Fall back to scaleFactor calculation below.
+    }
+  }
+  return fallback;
 }
 
 function withTimeout(promise, timeoutMs, label) {
