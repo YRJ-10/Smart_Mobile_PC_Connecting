@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,9 +9,23 @@
   <body>
     <main class="shell">
       <header class="topbar">
-        <div>
-          <h1>Smart MPC</h1>
-          <p id="subtitle">PC local server</p>
+        <div class="brand-group">
+          <div>
+            <h1>Smart MPC</h1>
+            <p id="subtitle">PC local server</p>
+          </div>
+          <div class="quick-meta-strip">
+            <span class="meta-chip"><span class="meta-k">PC</span> <strong id="pcName">-</strong></span>
+            <span class="meta-chip"><span class="meta-k">Port</span> <strong id="port">-</strong></span>
+            <span class="meta-chip token-chip">
+              <span class="meta-k">Token</span>
+              <code id="pairingToken">-</code>
+              <button id="toggleTokenButton" type="button" class="icon-button tiny" title="Show/Hide Token">
+                <svg id="tokenEyeIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+              <button id="copyTokenButton" type="button" class="mini-copy-btn">Copy</button>
+            </span>
+          </div>
         </div>
         <div class="server-actions">
           <span id="serverStatus" class="status-pill">Loading</span>
@@ -21,148 +35,132 @@
 
       <section id="errorPanel" class="error-panel hidden"></section>
 
-      <section class="overview-grid">
-        <div class="panel server-panel">
-          <div class="panel-header">
-            <h2>Connection</h2>
-          </div>
-          <div class="info-grid">
-            <div>
-              <span class="label">PC Name</span>
-              <strong id="pcName">-</strong>
-            </div>
-            <div>
-              <span class="label">Port</span>
-              <strong id="port">-</strong>
-            </div>
-            <div>
-              <span class="label">Remote</span>
-              <strong id="controlStatus">-</strong>
-            </div>
-            <div>
-              <span class="label">Discovery</span>
-              <strong id="discoveryStatus">-</strong>
-            </div>
-            <div>
-              <span class="label">Mirror</span>
-              <strong id="screenStatus">-</strong>
-            </div>
-            <div class="wide">
-              <span class="label">Pairing Token</span>
-              <div class="token-row">
-                <code id="pairingToken">-</code>
-                <button id="toggleTokenButton" type="button" class="icon-button" title="Show/Hide">
-                  <svg id="tokenEyeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                </button>
-                <button id="copyTokenButton" type="button">Copy</button>
+      <section class="workspace-grid">
+        <!-- LEFT PRIMARY WORKSPACE (~62%): Interactive Send + Incoming Links -->
+        <div class="primary-column">
+          <div class="panel send-link-panel">
+            <div class="panel-header">
+              <div>
+                <h2>Kirim Cepat ke HP</h2>
+                <p class="panel-sub">Ketik kalimat, tempel URL, atau drag-and-drop file langsung ke HP.</p>
               </div>
+              <button id="openQuickPopupButton" type="button" class="mini-pill-btn accent-pill" title="Buka Menu Melayang (Shortcut Global: Ctrl+Alt+Z)">Menu Melayang (Ctrl+Alt+Z)</button>
             </div>
+
+            <div class="send-top-controls">
+              <div class="target-row inline-target">
+                <label for="targetDeviceSelect">Target</label>
+                <select id="targetDeviceSelect"></select>
+              </div>
+              <button id="pasteToInputButton" type="button" class="mini-pill-btn" title="Ambil isi Clipboard Windows">Paste Clipboard</button>
+            </div>
+
+            <div class="send-textarea-wrap">
+              <textarea id="sendLinkInput" rows="3" placeholder="Ketik teks untuk dikirim ke Clipboard HP, atau tempel tautan di sini... (Ctrl+Enter = Kirim ke Clipboard HP)" spellcheck="false"></textarea>
+            </div>
+
+            <div class="send-action-grid">
+              <button id="sendClipboardButton" type="button" class="btn-primary-solid">Kirim ke Clipboard HP</button>
+              <button id="sendLinkButton" type="button" class="btn-primary-soft">Kirim Tautan ke HP</button>
+              <button id="directSendFilesButton" type="button" class="btn-primary-soft">Pilih File (Direct)</button>
+            </div>
+
+            <div id="dashboardDropZone" class="dashboard-drop-zone">
+              <span>Tarik &amp; lepas file atau folder di sini untuk kirim langsung ke HP</span>
+            </div>
+
+            <div id="sendLinkFeedback" class="send-link-feedback hidden"></div>
           </div>
-          <div class="url-list" id="baseUrlList"></div>
+
+          <div class="panel links-panel">
+            <div class="panel-header">
+              <h2>Inbox Tautan (Dari HP)</h2>
+              <button id="clearLinksButton" type="button" class="mini-pill-btn">Clear</button>
+            </div>
+            <div id="linkList" class="list link-list"></div>
+          </div>
         </div>
 
-        <div class="side-stack">
-          <div class="panel startup-panel">
-            <div class="panel-header">
-              <h2>Startup</h2>
-            </div>
-            <label class="toggle-row">
-              <input id="startupToggle" type="checkbox">
-              <span>
-                <strong>Run at Windows startup</strong>
-                <small>Start Smart MPC automatically after sign in.</small>
-              </span>
-            </label>
-          </div>
-
+        <!-- RIGHT SIDEBAR (~38%): Folders, Outbox, Live Cam, Trusted Devices, Startup -->
+        <div class="side-column">
           <div class="panel folder-panel">
             <div class="panel-header">
-              <h2>Folders</h2>
+              <h2>Folders &amp; Outbox</h2>
+              <button id="installMenuButton" type="button" class="mini-pill-btn" title="Pasang atau perbarui menu klik-kanan Windows Explorer">Pasang Klik-Kanan</button>
             </div>
-            <div class="folder-actions">
-              <button id="openInboxButton" type="button">Open Inbox</button>
-              <button id="openOutboxButton" type="button">Open Outbox</button>
-              <button id="addOutboxFilesButton" type="button">Add Files</button>
+            <div class="folder-actions triple">
+              <button id="openInboxButton" type="button">Inbox</button>
+              <button id="openOutboxButton" type="button">Outbox</button>
+              <button id="addOutboxFilesButton" type="button">+ Outbox</button>
             </div>
-            <div class="folder-actions" style="margin-top:8px;">
-              <button id="installMenuButton" type="button" class="secondary-action">Pasang Menu Klik-Kanan Windows</button>
-            </div>
-            <label class="toggle-row compact-toggle" style="margin-top:10px; margin-bottom:0;">
+            <label class="toggle-row compact-toggle">
               <input id="autoOpenInboxToggle" type="checkbox">
               <span>
                 <strong>Auto-buka Inbox saat terima file</strong>
-                <small>Terbuka 1x saja setelah semua file batch selesai.</small>
+                <small>Terbuka 1× saja setelah semua file selesai.</small>
               </span>
             </label>
-            <p>Inbox receives phone uploads. Outbox is where PC files are shared to phone.</p>
-            <div id="outboxFileList" class="mini-list"></div>
+            <div id="outboxFileList" class="mini-list outbox-scroll"></div>
           </div>
 
-          <div class="panel cam-panel">
+          <div class="panel devices-panel">
             <div class="panel-header">
-              <h2>Kamera HP (Webcam / CCTV)</h2>
+              <h2>Perangkat &amp; Live Cam</h2>
+              <div class="header-inline-actions">
+                <button id="openCamViewerButton" type="button" class="btn-livecam compact-cam">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                    <circle cx="12" cy="13" r="4"/>
+                  </svg>
+                  <span>Live Cam</span>
+                </button>
+                <span id="deviceCount" class="count">0</span>
+              </div>
             </div>
-            <p>Monitor kamera ponsel langsung di PC untuk CCTV atau tangkapan OBS/webcam.</p>
-            <div class="folder-actions">
-              <button id="openCamViewerButton" type="button" class="btn-livecam">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-                  <circle cx="12" cy="13" r="4"/>
-                </svg>
-                <span>Buka Live Cam</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="panel send-link-panel">
-            <div class="panel-header">
-              <h2>Kirim Cepat ke HP</h2>
-              <button id="openQuickPopupButton" type="button" class="mini-pill-btn" title="Shortcut Global: Ctrl+Alt+Z">Ctrl+Alt+Z</button>
-            </div>
-            <p>Ketik kalimat, tempel link, atau kirim file langsung ke perangkat target.</p>
-            <div class="target-row">
-              <label for="targetDeviceSelect">Target</label>
-              <select id="targetDeviceSelect"></select>
-            </div>
-            <div class="send-textarea-wrap">
-              <textarea id="sendLinkInput" rows="3" placeholder="Ketik teks untuk Clipboard HP atau tempel URL..." spellcheck="false"></textarea>
-              <button id="pasteToInputButton" type="button" class="mini-pill-btn" title="Ambil isi Clipboard Windows">Paste Clipboard</button>
-            </div>
-            <div class="send-action-grid">
-              <button id="sendClipboardButton" type="button" class="btn-primary-soft">Clipboard HP</button>
-              <button id="sendLinkButton" type="button">Kirim Link</button>
-              <button id="directSendFilesButton" type="button">Kirim File (Direct)</button>
-            </div>
-            <div id="sendLinkFeedback" class="send-link-feedback hidden"></div>
+            <div id="deviceList" class="list compact-devices"></div>
+            <label class="toggle-row compact-toggle startup-inline">
+              <input id="startupToggle" type="checkbox">
+              <span>
+                <strong>Run at Windows startup</strong>
+                <small>Otomatis aktif saat login Windows.</small>
+              </span>
+            </label>
           </div>
         </div>
       </section>
 
-      <section class="main-grid">
-        <div class="panel">
-          <div class="panel-header">
-            <h2>Trusted Devices</h2>
-            <span id="deviceCount" class="count">0</span>
+      <!-- COLLAPSIBLE PASSIVE SECTION: Connection Details & Activity Log -->
+      <details class="panel passive-drawer">
+        <summary class="passive-summary">
+          <div class="passive-summary-left">
+            <strong>Detail Koneksi, Alamat IP &amp; Log Aktivitas</strong>
+            <span class="passive-hint">Klik untuk buka/tutup informasi pasif</span>
           </div>
-          <div id="deviceList" class="list"></div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-header">
-            <h2>Activity</h2>
-            <span id="logCount" class="count">0</span>
+          <span id="logCount" class="count">0</span>
+        </summary>
+        <div class="passive-body">
+          <div class="passive-conn">
+            <div class="info-grid compact-info">
+              <div>
+                <span class="label">Remote</span>
+                <strong id="controlStatus">-</strong>
+              </div>
+              <div>
+                <span class="label">Discovery</span>
+                <strong id="discoveryStatus">-</strong>
+              </div>
+              <div>
+                <span class="label">Mirror</span>
+                <strong id="screenStatus">-</strong>
+              </div>
+            </div>
+            <div class="url-list" id="baseUrlList"></div>
           </div>
-          <div id="logList" class="list log-list"></div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-header">
-            <h2>Inbox Tautan</h2>
-            <button id="clearLinksButton" type="button">Clear</button>
+          <div class="passive-logs">
+            <div id="logList" class="list log-list"></div>
           </div>
-          <div id="linkList" class="list link-list"></div>
         </div>
-      </section>
+      </details>
     </main>
 
     <script src="./renderer.js"></script>

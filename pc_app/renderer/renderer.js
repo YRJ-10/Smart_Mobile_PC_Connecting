@@ -30,6 +30,7 @@ const pasteToInputButton = document.querySelector("#pasteToInputButton");
 const openQuickPopupButton = document.querySelector("#openQuickPopupButton");
 const installMenuButton = document.querySelector("#installMenuButton");
 const autoOpenInboxToggle = document.querySelector("#autoOpenInboxToggle");
+const dashboardDropZone = document.querySelector("#dashboardDropZone");
 const sendLinkFeedback = document.querySelector("#sendLinkFeedback");
 const openCamViewerButton = document.querySelector("#openCamViewerButton");
 
@@ -518,7 +519,7 @@ async function handleSendLink() {
     showSendLinkFeedback("Error: " + (err.message || err), "error");
   } finally {
     sendLinkButton.disabled = false;
-    sendLinkButton.textContent = "Kirim Link";
+    sendLinkButton.textContent = "Kirim Tautan ke HP";
   }
 }
 
@@ -548,7 +549,7 @@ async function handleSendClipboard() {
     showSendLinkFeedback("Error: " + (err.message || err), "error");
   } finally {
     sendClipboardButton.disabled = false;
-    sendClipboardButton.textContent = "Clipboard HP";
+    sendClipboardButton.textContent = "Kirim ke Clipboard HP";
   }
 }
 
@@ -606,14 +607,44 @@ if (installMenuButton) {
     installMenuButton.disabled = true;
     try {
       const res = await api.installContextMenu();
-      installMenuButton.textContent = res?.ok ? "✓ Menu Klik-Kanan Terpasang!" : "Gagal pasang menu";
+      installMenuButton.textContent = res?.ok ? "✓ Menu Terpasang!" : "Gagal pasang menu";
       setTimeout(() => {
-        installMenuButton.textContent = "Pasang Menu Klik-Kanan Windows";
+        installMenuButton.textContent = "Pasang Klik-Kanan";
       }, 2500);
     } catch (err) {
       installMenuButton.textContent = "Error: " + err.message;
     } finally {
       installMenuButton.disabled = false;
+    }
+  });
+}
+
+if (dashboardDropZone) {
+  const hasFiles = (e) => Boolean(e.dataTransfer?.types && [...e.dataTransfer.types].includes("Files"));
+  dashboardDropZone.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dashboardDropZone.classList.add("drag-over");
+  });
+  dashboardDropZone.addEventListener("dragleave", () => {
+    dashboardDropZone.classList.remove("drag-over");
+  });
+  dashboardDropZone.addEventListener("drop", async (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dashboardDropZone.classList.remove("drag-over");
+    const files = [...(e.dataTransfer?.files ?? [])];
+    const paths = files.map((file) => api.getPathForFile(file)).filter(Boolean);
+    if (!paths.length) return;
+    try {
+      const res = await api.directSendFiles(paths, targetDeviceSelect?.value ?? "");
+      if (res?.ok) {
+        showSendLinkFeedback(`✓ Mengirim ${res.count} file langsung ke HP`, "success");
+      } else {
+        showSendLinkFeedback(res?.error || "Gagal mengirim file", "error");
+      }
+    } catch (err) {
+      showSendLinkFeedback("Error: " + (err.message || err), "error");
     }
   });
 }
@@ -630,7 +661,12 @@ if (sendLinkButton && sendLinkInput) {
 
 loadLinks();
 refresh();
-refreshTimer = setInterval(refresh, 2500);
+refreshTimer = setInterval(() => {
+  if (!document.hidden) refresh();
+}, 2500);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refresh();
+});
 window.addEventListener("beforeunload", () => {
   if (refreshTimer) clearInterval(refreshTimer);
 });

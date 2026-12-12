@@ -227,6 +227,7 @@ export class SmartMpcServer {
   #mediaSignaling;
   #mediaSessionManager;
   #sessions = new Map();
+  #lastConfigSaveAt = 0;
   #directFiles = new Map();
   #pendingDirectPaths = [];
   #pendingDirectTarget = "";
@@ -432,6 +433,48 @@ export class SmartMpcServer {
     return this.state();
   }
 
+  directSendBuffer({ filename, buffer, targetDeviceId = this.#config.selected_target_device_id } = {}) {
+    if (!Buffer.isBuffer(buffer) || !buffer.length) {
+      return { ok: false, error: "Data gambar kosong", count: 0, sent_clients: 0 };
+    }
+    const cleanName = safeFilename(filename || `Clipboard_${Date.now()}.png`);
+    const batchId = randomUUID().replaceAll("-", "");
+    const id = randomUUID().replaceAll("-", "");
+    this.#directFiles.set(id, {
+      id,
+      name: cleanName,
+      buffer,
+      bytes: buffer.length,
+      created_at: Date.now()
+    });
+    this.#pruneDirectFiles();
+
+    const target = String(targetDeviceId ?? "").trim();
+    const sentClients = this.sendControlToTarget(target, {
+      type: "RECEIVE_FILES",
+      batch_id: batchId,
+      files: [{ id, name: cleanName, bytes: buffer.length }]
+    });
+
+    this.#requestLog.add("direct_send_dispatched", {
+      count: 1,
+      clients: sentClients,
+      target: target || "all"
+    });
+
+    if (sentClients === 0) {
+      return {
+        ok: false,
+        error: "Tidak ada HP yang sedang terhubung di LAN (pastikan app Smart MPC di HP aktif)",
+        batch_id: batchId,
+        count: 1,
+        sent_clients: 0
+      };
+    }
+
+    return { ok: true, batch_id: batchId, count: 1, sent_clients: sentClients };
+  }
+
   directSendFiles(inputPaths, targetDeviceId = this.#config.selected_target_device_id) {
     const expanded = collectFilesRecursively(inputPaths ?? []);
     if (!expanded.length) {
@@ -509,13 +552,13 @@ export class SmartMpcServer {
       if (this.onDirectSendDispatched) {
         this.onDirectSendDispatched(result);
       }
-    }, 450);
+    }, 1500);
   }
 
   #pruneDirectFiles() {
-    if (this.#directFiles.size <= 5000) return;
+    if (this.#directFiles.size <= 25000) return;
     const entries = [...this.#directFiles.entries()].sort((a, b) => a[1].created_at - b[1].created_at);
-    const removeCount = entries.length - 4000;
+    const removeCount = entries.length - 20000;
     for (let i = 0; i < removeCount; i += 1) {
       this.#directFiles.delete(entries[i][0]);
     }
@@ -730,15 +773,20 @@ export class SmartMpcServer {
           return;
         }
 
-        const data = readFileSync(target);
-        this.#requestLog.add("file_requested", { filename: parse(target).base, bytes: data.length });
+        const stats = statSync(target);
+        this.#requestLog.add("file_requested", { filename: parse(target).base, bytes: stats.size });
         res.writeHead(200, {
           "Content-Type": "application/octet-stream",
-          "Content-Length": data.length,
+          "Content-Length": stats.size,
           "Content-Disposition": `attachment; filename="${safeFilename(filename)}"`,
           "Access-Control-Allow-Origin": "*"
         });
-        res.end(data);
+        const stream = createReadStream(target);
+        stream.on("error", () => {
+          if (!res.headersSent) sendJson(res, 500, { ok: false, error: "Read failed" });
+          else res.destroy();
+        });
+        stream.pipe(res);
       } catch (error) {
         sendJson(res, 400, { ok: false, error: error.message });
       }
@@ -749,7 +797,24 @@ export class SmartMpcServer {
       try {
         const fileId = String(requestUrl.searchParams.get("id") ?? "").trim();
         const entry = this.#directFiles.get(fileId);
-        if (!entry || !existsSync(entry.path) || !statSync(entry.path).isFile()) {
+        if (!entry) {
+          sendJson(res, 404, { ok: false, error: "Direct file not found" });
+          return;
+        }
+
+        if (Buffer.isBuffer(entry.buffer)) {
+          this.#requestLog.add("direct_file_downloaded", { filename: entry.name, bytes: entry.buffer.length });
+          res.writeHead(200, {
+            "Content-Type": "image/png",
+            "Content-Length": entry.buffer.length,
+            "Content-Disposition": `attachment; filename="${safeFilename(entry.name)}"`,
+            "Access-Control-Allow-Origin": "*"
+          });
+          res.end(entry.buffer);
+          return;
+        }
+
+        if (!existsSync(entry.path) || !statSync(entry.path).isFile()) {
           sendJson(res, 404, { ok: false, error: "Direct file not found" });
           return;
         }
@@ -1036,7 +1101,11 @@ export class SmartMpcServer {
     if (!trustedDevice || trustedDevice.token !== deviceToken) return "";
 
     trustedDevice.last_seen_at = new Date().toISOString();
-    saveConfig(this.#config);
+    const now = Date.now();
+    if (now - this.#lastConfigSaveAt >= 60_000) {
+      this.#lastConfigSaveAt = now;
+      saveConfig(this.#config);
+    }
     return deviceId;
   }
 
@@ -1110,7 +1179,7 @@ function isLoopbackRequest(req) {
   return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 }
 
-function collectFilesRecursively(inputPaths, maxFiles = 5000) {
+function collectFilesRecursively(inputPaths, maxFiles = 20000) {
   const results = [];
   const seen = new Set();
 

@@ -11,11 +11,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -26,6 +28,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 object TransferEventBus {
@@ -39,6 +42,8 @@ object TransferEventBus {
 class FileTransferService : Service() {
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var isForeground = false
 
     override fun onCreate() {
@@ -93,11 +98,20 @@ class FileTransferService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        releaseLocks()
         executor.shutdownNow()
         super.onDestroy()
     }
 
     private fun extractUris(intent: Intent): List<Uri> {
+        val batchToken = intent.getStringExtra(EXTRA_BATCH_TOKEN).orEmpty()
+        if (batchToken.isNotEmpty()) {
+            val inMemory = pendingUploadBatches.remove(batchToken)
+            if (!inMemory.isNullOrEmpty()) {
+                return inMemory
+            }
+        }
+
         val list = mutableListOf<Uri>()
         val extraList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableArrayListExtra(EXTRA_URIS, Uri::class.java)
@@ -603,6 +617,7 @@ class FileTransferService : Service() {
     }
 
     private fun ensureForeground(text: String) {
+        acquireLocks()
         val notification = buildNotification("Smart MPC Transfer", text, 0, indeterminate = true)
         if (!isForeground) {
             startForeground(NOTIFICATION_ID, notification)
@@ -619,6 +634,7 @@ class FileTransferService : Service() {
     }
 
     private fun postCompletionNotification(title: String, text: String) {
+        releaseLocks()
         if (isForeground) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -630,6 +646,39 @@ class FileTransferService : Service() {
         }
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(COMPLETION_NOTIFICATION_ID, buildCompletionNotification(title, text))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        if (wakeLock?.isHeld != true) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "$packageName:file-transfer",
+            ).apply {
+                setReferenceCounted(false)
+                acquire(30 * 60 * 1000L)
+            }
+        }
+        if (wifiLock?.isHeld != true) {
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wifiManager.createWifiLock(mode, "$packageName:file-transfer").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        wifiLock = null
     }
 
     private fun buildNotification(
@@ -712,12 +761,15 @@ class FileTransferService : Service() {
         const val EXTRA_DEVICE_ID = "device_id"
         const val EXTRA_DEVICE_TOKEN = "device_token"
         const val EXTRA_URIS = "uris"
+        const val EXTRA_BATCH_TOKEN = "batch_token"
         const val EXTRA_BATCH_ID = "batch_id"
         const val EXTRA_FILES_JSON = "files_json"
 
         private const val NOTIFICATION_CHANNEL_ID = "smart_mpc_transfer"
         private const val NOTIFICATION_ID = 7315
         private const val COMPLETION_NOTIFICATION_ID = 7316
+        private const val MAX_INTENT_CLIP_URIS = 250
+        private val pendingUploadBatches = ConcurrentHashMap<String, List<Uri>>()
 
         fun startUploadBatch(
             context: Context,
@@ -727,18 +779,34 @@ class FileTransferService : Service() {
             uris: List<Uri>,
         ) {
             if (uris.isEmpty()) return
+            val distinctUris = uris.distinct()
+            val batchToken = UUID.randomUUID().toString()
+            pendingUploadBatches[batchToken] = distinctUris
+            if (distinctUris.size > MAX_INTENT_CLIP_URIS) {
+                for (uri in distinctUris) {
+                    runCatching {
+                        context.grantUriPermission(
+                            context.packageName,
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        )
+                    }
+                }
+            }
             val serviceIntent = Intent(context, FileTransferService::class.java).apply {
                 action = ACTION_UPLOAD_BATCH
                 putExtra(EXTRA_BASE_URL, baseUrl)
                 putExtra(EXTRA_DEVICE_ID, deviceId)
                 putExtra(EXTRA_DEVICE_TOKEN, deviceToken)
-                putParcelableArrayListExtra(EXTRA_URIS, ArrayList(uris))
+                putExtra(EXTRA_BATCH_TOKEN, batchToken)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                val clip = ClipData.newRawUri("smart_mpc_files", uris.first())
-                for (i in 1 until uris.size) {
-                    clip.addItem(ClipData.Item(uris[i]))
+                if (distinctUris.size <= MAX_INTENT_CLIP_URIS) {
+                    val clip = ClipData.newRawUri("smart_mpc_files", distinctUris.first())
+                    for (i in 1 until distinctUris.size) {
+                        clip.addItem(ClipData.Item(distinctUris[i]))
+                    }
+                    clipData = clip
                 }
-                clipData = clip
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(serviceIntent)

@@ -185,6 +185,41 @@
         border-color: #8edfd1;
         background: rgba(142, 223, 209, 0.1);
       }
+      .image-preview-card {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px;
+        border: 1px solid #30414a;
+        border-radius: 8px;
+        background: #151b20;
+      }
+      .image-preview-card.hidden {
+        display: none;
+      }
+      .image-preview-card img {
+        width: 56px;
+        height: 44px;
+        object-fit: cover;
+        border-radius: 5px;
+        border: 1px solid #2b3740;
+        flex-shrink: 0;
+      }
+      .image-preview-meta {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .image-preview-meta strong {
+        font-size: 12px;
+        color: #8edfd1;
+      }
+      .image-preview-meta span {
+        font-size: 11px;
+        color: #9aa8af;
+      }
       .drop-hint {
         font-size: 12px;
         color: #9aa8af;
@@ -242,6 +277,15 @@
       <div class="btn-row">
         <button id="sendClipboardBtn" class="action-btn primary" type="button">Kirim ke Clipboard HP</button>
         <button id="sendLinkBtn" class="action-btn" type="button">Kirim Tautan ke HP</button>
+      </div>
+
+      <div id="imagePreviewCard" class="image-preview-card hidden">
+        <img id="imagePreviewThumb" alt="Clipboard">
+        <div class="image-preview-meta">
+          <strong>Gambar di Clipboard</strong>
+          <span id="imagePreviewSize">-</span>
+        </div>
+        <button id="sendImageBtn" class="mini-btn" type="button" style="padding: 6px 10px; font-size: 12px; background: #202b31; color: #8edfd1; border-color: #38464f; font-weight: 600;">Kirim Gambar</button>
       </div>
 
       <div id="dropZone" class="drop-zone">

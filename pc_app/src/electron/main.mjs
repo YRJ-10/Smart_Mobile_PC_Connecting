@@ -465,6 +465,22 @@ explorer.exe "${exeTarget}"\r
   }
 });
 
+function readClipboardImagePayload() {
+  try {
+    const img = clipboard.readImage();
+    if (!img || img.isEmpty()) return null;
+    const size = img.getSize();
+    const preview = img.resize({ height: 110 });
+    return {
+      width: size.width,
+      height: size.height,
+      previewDataUrl: preview.toDataURL()
+    };
+  } catch {
+    return null;
+  }
+}
+
 function ensureQuickPopupWindow() {
   if (quickPopupWindow && !quickPopupWindow.isDestroyed()) return quickPopupWindow;
 
@@ -500,17 +516,22 @@ function toggleQuickPopupWindow() {
     return;
   }
 
+  const clipboardImage = readClipboardImagePayload();
+  const targetHeight = clipboardImage ? 560 : 475;
+  win.setSize(460, targetHeight);
+
   const cursor = screen.getCursorScreenPoint();
   const display = screen.getDisplayNearestPoint(cursor);
   const { x, y, width, height } = display.workArea;
   win.setPosition(
     Math.round(x + (width - 460) / 2),
-    Math.round(y + (height - 475) / 2)
+    Math.round(y + (height - targetHeight) / 2)
   );
 
   const payload = {
     state: server.state(),
-    clipboardText: clipboard.readText()
+    clipboardText: clipboard.readText(),
+    clipboardImage
   };
   if (win.webContents.isLoading()) {
     win.webContents.once("did-finish-load", () => {
@@ -971,6 +992,32 @@ ipcMain.handle("ui:copy", (_event, text) => {
 
 ipcMain.handle("ui:readClipboardText", () => {
   return clipboard.readText();
+});
+
+ipcMain.handle("ui:readClipboardImage", () => {
+  return readClipboardImagePayload();
+});
+
+ipcMain.handle("server:sendClipboardImage", (_event, payload) => {
+  const img = clipboard.readImage();
+  if (!img || img.isEmpty()) {
+    return { ok: false, error: "Clipboard Windows tidak berisi gambar" };
+  }
+  const pngBuffer = img.toPNG();
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const res = server.directSendBuffer({
+    filename: `Screenshot_${stamp}.png`,
+    buffer: pngBuffer,
+    targetDeviceId: payload?.targetDeviceId
+  });
+  if (res.ok) {
+    showFloatingToast("Smart MPC", "Screenshot clipboard dikirim ke HP", "success");
+  } else if (res.error) {
+    showFloatingToast("Smart MPC - Gagal Kirim Gambar", res.error, "error");
+  }
+  return res;
 });
 
 ipcMain.handle("ui:openUrl", async (_event, url) => {

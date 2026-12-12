@@ -40,6 +40,15 @@ test("directSendFiles expands files, respects target device selection, and persi
   server.setAutoOpenInbox(false);
   assert.equal(server.state().auto_open_inbox, false);
 
+  const imgRes = server.directSendBuffer({
+    filename: "clip.png",
+    buffer: Buffer.from([137, 80, 78, 71]),
+    targetDeviceId: "phone-a"
+  });
+  assert.equal(imgRes.count, 1);
+  assert.equal(imgRes.sent_clients, 0);
+  assert.equal(imgRes.ok, false);
+
   await server.stop();
   rmSync(tempRoot, { recursive: true, force: true });
 });

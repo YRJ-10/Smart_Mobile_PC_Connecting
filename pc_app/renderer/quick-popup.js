@@ -7,6 +7,10 @@ const clearBtn = document.querySelector("#clearBtn");
 const sendClipboardBtn = document.querySelector("#sendClipboardBtn");
 const sendLinkBtn = document.querySelector("#sendLinkBtn");
 const sendFilesBtn = document.querySelector("#sendFilesBtn");
+const imagePreviewCard = document.querySelector("#imagePreviewCard");
+const imagePreviewThumb = document.querySelector("#imagePreviewThumb");
+const imagePreviewSize = document.querySelector("#imagePreviewSize");
+const sendImageBtn = document.querySelector("#sendImageBtn");
 const dropZone = document.querySelector("#dropZone");
 const closeBtn = document.querySelector("#closeBtn");
 const feedback = document.querySelector("#feedback");
@@ -50,6 +54,17 @@ function syncFromOpenPayload(payload) {
   quickText.value = clip;
   quickText.focus();
   if (clip) quickText.select();
+
+  const img = payload?.clipboardImage;
+  if (img && img.previewDataUrl) {
+    imagePreviewThumb.src = img.previewDataUrl;
+    imagePreviewSize.textContent = `${img.width} × ${img.height} px`;
+    imagePreviewCard.classList.remove("hidden");
+  } else {
+    imagePreviewThumb.removeAttribute("src");
+    imagePreviewCard.classList.add("hidden");
+  }
+
   feedback.className = "feedback hidden";
   feedback.textContent = "";
 }
@@ -121,6 +136,24 @@ async function handleSendLink() {
 
 sendClipboardBtn.addEventListener("click", handleSendClipboard);
 sendLinkBtn.addEventListener("click", handleSendLink);
+
+if (sendImageBtn) {
+  sendImageBtn.addEventListener("click", async () => {
+    sendImageBtn.disabled = true;
+    try {
+      const res = await api.sendClipboardImageToPhone(targetSelect.value);
+      if (res?.ok) {
+        api.hideQuickPopup();
+      } else {
+        showFeedback(res?.error || "Gagal mengirim gambar clipboard", "error");
+      }
+    } catch (err) {
+      showFeedback(err.message || "Gagal mengirim gambar clipboard", "error");
+    } finally {
+      sendImageBtn.disabled = false;
+    }
+  });
+}
 
 sendFilesBtn.addEventListener("click", async () => {
   sendFilesBtn.disabled = true;
@@ -201,6 +234,9 @@ api.onPopupOpened((payload) => {
 });
 
 api.getState().then(async (state) => {
-  const clipboardText = await api.readClipboardText();
-  syncFromOpenPayload({ state, clipboardText });
+  const [clipboardText, clipboardImage] = await Promise.all([
+    api.readClipboardText(),
+    api.readClipboardImage()
+  ]);
+  syncFromOpenPayload({ state, clipboardText, clipboardImage });
 }).catch(() => {});

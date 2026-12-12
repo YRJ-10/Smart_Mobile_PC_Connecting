@@ -1857,6 +1857,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _fileTransferProgress = null;
     });
 
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 5);
     try {
       final base = _normalizedBaseUrl();
       final cleanBase =
@@ -1864,8 +1866,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final uri = Uri.parse(cleanBase +
           '/api/files?filename=' +
           Uri.encodeComponent(filename));
-      final client = HttpClient();
-      client.connectionTimeout = const Duration(seconds: 5);
       final request = await client.postUrl(uri);
       final size = await file.length();
       request.headers.set('Content-Type', 'application/octet-stream');
@@ -1917,6 +1917,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
       rethrow;
+    } finally {
+      client.close(force: true);
     }
   }
 

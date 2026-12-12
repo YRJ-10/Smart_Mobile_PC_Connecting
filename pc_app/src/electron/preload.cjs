@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld("smartMpc", {
   installContextMenu: () => ipcRenderer.invoke("app:installContextMenu"),
   copy: (text) => ipcRenderer.invoke("ui:copy", text),
   readClipboardText: () => ipcRenderer.invoke("ui:readClipboardText"),
+  readClipboardImage: () => ipcRenderer.invoke("ui:readClipboardImage"),
+  sendClipboardImageToPhone: (targetDeviceId) =>
+    ipcRenderer.invoke("server:sendClipboardImage", { targetDeviceId }),
   openUrl: (url) => ipcRenderer.invoke("ui:openUrl", url),
   openInbox: () => ipcRenderer.invoke("ui:openInbox"),
   openOutbox: () => ipcRenderer.invoke("ui:openOutbox"),
