@@ -564,6 +564,106 @@ span,
   border: 1px solid rgba(255, 180, 168, 0.3);
 }
 
+.target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.target-row label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #9aa8af;
+  flex-shrink: 0;
+}
+
+.target-row select {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  background: #182026;
+  border: 1px solid #334047;
+  border-radius: 6px;
+  color: #e8edf0;
+  font: inherit;
+  font-size: 12px;
+  padding: 0 8px;
+  outline: none;
+}
+
+.target-row select:focus,
+.send-textarea-wrap textarea:focus {
+  border-color: #8edfd1;
+}
+
+.send-textarea-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.send-textarea-wrap textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+  background: #182026;
+  border: 1px solid #334047;
+  border-radius: 6px;
+  color: #e8edf0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  outline: none;
+}
+
+.send-action-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.send-action-grid button {
+  font-size: 12px;
+  padding: 0 8px;
+  min-height: 34px;
+}
+
+.btn-primary-soft {
+  background: #202b31;
+  border-color: #38464f;
+  color: #8edfd1;
+  font-weight: 600;
+}
+
+.btn-primary-soft:hover {
+  background: #26343c;
+  border-color: #8edfd1;
+}
+
+.mini-pill-btn {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+  color: #9aa8af;
+  align-self: flex-end;
+}
+
+.secondary-action {
+  width: 100%;
+  font-size: 12px;
+  min-height: 32px;
+}
+
+.toggle-row.compact-toggle {
+  min-height: 48px;
+  padding: 8px 10px;
+}
+
 @media (max-width: 940px) {
   .overview-grid,
   .main-grid {

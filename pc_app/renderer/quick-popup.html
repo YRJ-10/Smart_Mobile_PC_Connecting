@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart MPC - Quick Send</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: "Segoe UI", Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #101417;
+        color: #e8edf0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid #2d3b45;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 11px 14px;
+        background: #151b20;
+        border-bottom: 1px solid #253139;
+        -webkit-app-region: drag;
+      }
+      .header-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .header-title strong {
+        font-size: 13px;
+        color: #8edfd1;
+        letter-spacing: 0.3px;
+      }
+      .shortcut-badge {
+        font-size: 11px;
+        color: #9aa8af;
+        background: #1d262c;
+        border: 1px solid #303e47;
+        border-radius: 4px;
+        padding: 2px 6px;
+      }
+      .close-btn {
+        -webkit-app-region: no-drag;
+        background: transparent;
+        border: 1px solid transparent;
+        color: #9aa8af;
+        font-size: 18px;
+        line-height: 1;
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .close-btn:hover {
+        color: #ffffff;
+        background: #222d34;
+      }
+      .content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 14px;
+        overflow-y: auto;
+      }
+      .row-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: #9aa8af;
+        letter-spacing: 0.4px;
+      }
+      select {
+        width: 100%;
+        height: 36px;
+        background: #182026;
+        border: 1px solid #334047;
+        border-radius: 6px;
+        color: #e8edf0;
+        font: inherit;
+        font-size: 13px;
+        padding: 0 10px;
+        outline: none;
+      }
+      select:focus, textarea:focus {
+        border-color: #8edfd1;
+      }
+      .mini-actions {
+        display: flex;
+        gap: 6px;
+      }
+      .mini-btn {
+        background: #182026;
+        border: 1px solid #334047;
+        color: #b7c4ca;
+        font-size: 11px;
+        border-radius: 5px;
+        padding: 3px 8px;
+        cursor: pointer;
+      }
+      .mini-btn:hover {
+        border-color: #8edfd1;
+        color: #8edfd1;
+      }
+      textarea {
+        width: 100%;
+        flex: 1;
+        min-height: 108px;
+        resize: none;
+        background: #182026;
+        border: 1px solid #334047;
+        border-radius: 8px;
+        color: #e8edf0;
+        font: inherit;
+        font-size: 13px;
+        line-height: 1.45;
+        padding: 10px;
+        outline: none;
+      }
+      .btn-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .action-btn {
+        height: 38px;
+        border-radius: 7px;
+        border: 1px solid #38464f;
+        background: #202b31;
+        color: #8edfd1;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      .action-btn:hover {
+        background: #26343c;
+        border-color: #8edfd1;
+      }
+      .action-btn.primary {
+        background: #8edfd1;
+        color: #101417;
+        border-color: #8edfd1;
+      }
+      .action-btn.primary:hover {
+        background: #a5ebe0;
+      }
+      .action-btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .drop-zone {
+        border: 1px dashed #3b4b54;
+        border-radius: 8px;
+        padding: 10px 12px;
+        background: #151b20;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      .drop-zone.drag-over {
+        border-color: #8edfd1;
+        background: rgba(142, 223, 209, 0.1);
+      }
+      .drop-hint {
+        font-size: 12px;
+        color: #9aa8af;
+      }
+      .feedback {
+        font-size: 12px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        line-height: 1.35;
+      }
+      .feedback.hidden {
+        display: none;
+      }
+      .feedback.success {
+        background: rgba(101, 214, 166, 0.12);
+        color: #65d6a6;
+        border: 1px solid rgba(101, 214, 166, 0.3);
+      }
+      .feedback.error {
+        background: rgba(255, 180, 168, 0.12);
+        color: #ffb4a8;
+        border: 1px solid rgba(255, 180, 168, 0.3);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div class="header-title">
+        <strong>Smart MPC Quick Send</strong>
+        <span class="shortcut-badge">Ctrl+Alt+Z</span>
+      </div>
+      <button id="closeBtn" class="close-btn" type="button" title="Tutup (Esc)">×</button>
+    </div>
+
+    <div class="content">
+      <div id="feedback" class="feedback hidden"></div>
+
+      <div>
+        <label for="targetSelect">Target Perangkat</label>
+        <div style="height: 5px;"></div>
+        <select id="targetSelect"></select>
+      </div>
+
+      <div style="display:flex; flex-direction:column; flex:1; gap:6px;">
+        <div class="row-label">
+          <label for="quickText">Teks / Tautan</label>
+          <div class="mini-actions">
+            <button id="pasteBtn" class="mini-btn" type="button">Paste Clipboard</button>
+            <button id="clearBtn" class="mini-btn" type="button">Clear</button>
+          </div>
+        </div>
+        <textarea id="quickText" placeholder="Ketik kalimat atau tempel link untuk dikirim ke HP... (Ctrl+Enter = Kirim Clipboard)"></textarea>
+      </div>
+
+      <div class="btn-row">
+        <button id="sendClipboardBtn" class="action-btn primary" type="button">Kirim ke Clipboard HP</button>
+        <button id="sendLinkBtn" class="action-btn" type="button">Kirim Tautan ke HP</button>
+      </div>
+
+      <div id="dropZone" class="drop-zone">
+        <span class="drop-hint">Tarik & lepas file ke jendela ini, atau</span>
+        <button id="sendFilesBtn" class="mini-btn" type="button" style="padding: 6px 10px; font-size: 12px; color: #8edfd1; border-color: #38464f;">Pilih File (Direct)</button>
+      </div>
+    </div>
+
+    <script src="./quick-popup.js"></script>
+  </body>
+</html>

@@ -1,9 +1,10 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray, screen } from "electron";
-import { exec, spawn } from "node:child_process";
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, shell, Tray, screen } from "electron";
+import { exec, execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SmartMpcServer } from "../server.mjs";
+import { RUNTIME_DIR } from "../config.mjs";
 import { MediaWorkerProcess } from "../media/media-worker-process.mjs";
 import { FirebaseSync } from "../firebase-sync.mjs";
 
@@ -17,7 +18,11 @@ const mediaWorker = new MediaWorkerProcess();
 
 let progressWindow = null;
 let progressTimeout = null;
+let toastWindow = null;
+let toastTimeout = null;
 let camViewerWindow = null;
+let quickPopupWindow = null;
+let isPopupDialogOpen = false;
 let lastCameraOffer = null;
 
 function createProgressWindow() {
@@ -50,9 +55,9 @@ function createProgressWindow() {
           <div id="bar" style="background:#00d8ff; width:0%; height:100%; transition:width 0.2s;"></div>
         </div>
         <script>
-          require('electron').ipcRenderer.on('progress', (e, filename, percent) => {
-            document.getElementById('title').innerText = 'Receiving ' + filename + ' (' + percent + '%)';
-            document.getElementById('bar').style.width = percent + '%';
+          require('electron').ipcRenderer.on('progress', (e, payload) => {
+            document.getElementById('title').innerText = payload.label;
+            document.getElementById('bar').style.width = payload.barPercent + '%';
           });
         </script>
       </body>
@@ -62,13 +67,23 @@ function createProgressWindow() {
   return progressWindow;
 }
 
-function handleUploadProgress(filename, percent) {
+function handleUploadProgress(filename, percent, meta = {}) {
+  const batchIndex = Number(meta?.batchIndex ?? 1);
+  const batchTotal = Number(meta?.batchTotal ?? 1);
+  const isBatch = batchTotal > 1;
+  const barPercent = isBatch
+    ? Math.min(100, Math.round((((batchIndex - 1) + (percent / 100)) / batchTotal) * 100))
+    : percent;
+  const label = isBatch
+    ? `Receiving ${batchIndex}/${batchTotal}: ${filename} (${percent}%)`
+    : `Receiving ${filename} (${percent}%)`;
+
   const win = createProgressWindow();
   if (!win.isVisible()) win.showInactive();
-  win.webContents.send('progress', filename, percent);
-  
+  win.webContents.send("progress", { label, barPercent });
+
   if (progressTimeout) clearTimeout(progressTimeout);
-  if (percent >= 100) {
+  if (percent >= 100 && (!isBatch || batchIndex >= batchTotal)) {
     progressTimeout = setTimeout(() => {
       if (progressWindow && !progressWindow.isDestroyed()) {
         progressWindow.close();
@@ -76,6 +91,246 @@ function handleUploadProgress(filename, percent) {
       }
     }, 2500);
   }
+}
+
+function escapeHtmlText(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function showFloatingToast(title, body, type = "success") {
+  try {
+    if (toastTimeout) {
+      clearTimeout(toastTimeout);
+      toastTimeout = null;
+    }
+
+    const cursor = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
+    const { x, y, width, height } = display.workArea;
+
+    if (!toastWindow || toastWindow.isDestroyed()) {
+      toastWindow = new BrowserWindow({
+        width: 350,
+        height: 76,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        resizable: false,
+        focusable: false,
+        show: false,
+        webPreferences: { nodeIntegration: false, contextIsolation: true }
+      });
+      toastWindow.on("closed", () => {
+        toastWindow = null;
+      });
+    }
+
+    toastWindow.setPosition(x + width - 366, y + height - 92);
+
+    const accent = type === "error" ? "#ffb4a8" : "#65d6a6";
+    const border = type === "error" ? "rgba(255,180,168,0.45)" : "rgba(101,214,166,0.45)";
+    const icon = type === "error" ? "!" : "✓";
+
+    const html = `
+      <!doctype html>
+      <html>
+        <body style="margin:0; padding:0; background:transparent; font-family:'Segoe UI',Arial,sans-serif;">
+          <div style="display:flex; align-items:center; gap:10px; height:76px; padding:10px 14px; background:rgba(20,27,32,0.97); color:#e8edf0; border:1px solid ${border}; border-left:4px solid ${accent}; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.55); box-sizing:border-box;">
+            <div style="width:24px; height:24px; border-radius:999px; background:${border}; color:${accent}; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px; flex-shrink:0;">${icon}</div>
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:12px; font-weight:700; color:${accent}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtmlText(title)}</div>
+              <div style="font-size:12px; color:#d7e0e5; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtmlText(body)}</div>
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+
+    toastWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    if (!toastWindow.isVisible()) toastWindow.showInactive();
+
+    toastTimeout = setTimeout(() => {
+      if (toastWindow && !toastWindow.isDestroyed()) {
+        toastWindow.close();
+        toastWindow = null;
+      }
+      toastTimeout = null;
+    }, 2600);
+  } catch {
+    // Ignore toast window errors.
+  }
+}
+
+function showDesktopNotice(title, body, type = "success") {
+  showFloatingToast(title, body, type);
+}
+
+function directSendScriptPath() {
+  const appDataDir = process.env.APPDATA
+    ? join(process.env.APPDATA, "Smart MPC")
+    : RUNTIME_DIR;
+  mkdirSync(appDataDir, { recursive: true });
+  return join(appDataDir, "send-direct.vbs");
+}
+
+function ensureDirectSendHelperScript() {
+  if (process.platform !== "win32") return "";
+  const vbsPath = directSendScriptPath();
+  const port = Number(server.config.port ?? 8765);
+  const vbsContent = [
+    'Set args = WScript.Arguments',
+    'If args.Count = 0 Then WScript.Quit 0',
+    'arg1 = args(0)',
+    'Set http = CreateObject("MSXML2.XMLHTTP")',
+    'On Error Resume Next',
+    'If arg1 = "--clipboard" Then',
+    `  http.Open "POST", "http://127.0.0.1:${port}/api/local/send-clipboard", False`,
+    '  http.SetRequestHeader "Content-Type", "application/json"',
+    '  http.Send "{}"',
+    'Else',
+    '  escaped = Replace(arg1, "\\", "\\\\")',
+    '  escaped = Replace(escaped, Chr(34), "\\" & Chr(34))',
+    `  http.Open "POST", "http://127.0.0.1:${port}/api/local/direct-send", False`,
+    '  http.SetRequestHeader "Content-Type", "application/json"',
+    '  http.Send "{" & Chr(34) & "path" & Chr(34) & ":" & Chr(34) & escaped & Chr(34) & "}"',
+    'End If'
+  ].join("\r\n");
+  writeFileSync(vbsPath, vbsContent, "utf8");
+  return vbsPath;
+}
+
+function runRegAdd(args) {
+  return new Promise((resolveReg, rejectReg) => {
+    execFile("reg.exe", ["add", ...args, "/f"], { windowsHide: true }, (error) => {
+      if (error) rejectReg(error);
+      else resolveReg();
+    });
+  });
+}
+
+async function installWindowsContextMenu() {
+  if (process.platform !== "win32") {
+    return { ok: false, error: "Only supported on Windows" };
+  }
+  const vbsPath = ensureDirectSendHelperScript();
+  const outboxDir = server.config.outbox_dir;
+
+  const installFileVerb = async (rootKey, includeFilesActions) => {
+    await runRegAdd([rootKey, "/v", "MUIVerb", "/d", "Kirim ke Android"]);
+    await runRegAdd([rootKey, "/v", "SubCommands", "/d", ""]);
+    await runRegAdd([rootKey, "/v", "Icon", "/d", "shell32.dll,137"]);
+    await runRegAdd([rootKey, "/v", "MultiSelectModel", "/d", "Player"]);
+
+    await runRegAdd([`${rootKey}\\shell\\item0`, "/ve", "/d", "Kirim Langsung ke HP (Direct)"]);
+    await runRegAdd([`${rootKey}\\shell\\item0`, "/v", "Icon", "/d", "shell32.dll,137"]);
+    await runRegAdd([`${rootKey}\\shell\\item0\\command`, "/ve", "/d", `wscript.exe "${vbsPath}" "%1"`]);
+
+    if (includeFilesActions) {
+      await runRegAdd([`${rootKey}\\shell\\item1`, "/ve", "/d", "Salin ke Outbox"]);
+      await runRegAdd([`${rootKey}\\shell\\item1`, "/v", "Icon", "/d", "shell32.dll,134"]);
+      await runRegAdd([`${rootKey}\\shell\\item1\\command`, "/ve", "/d", `cmd.exe /c copy /y "%1" "${outboxDir}\\"`]);
+
+      await runRegAdd([`${rootKey}\\shell\\item2`, "/ve", "/d", "Pindahkan ke Outbox"]);
+      await runRegAdd([`${rootKey}\\shell\\item2`, "/v", "Icon", "/d", "shell32.dll,137"]);
+      await runRegAdd([`${rootKey}\\shell\\item2\\command`, "/ve", "/d", `cmd.exe /c move /y "%1" "${outboxDir}\\"`]);
+    }
+
+    await runRegAdd([`${rootKey}\\shell\\item3`, "/ve", "/d", "Folder Outbox"]);
+    await runRegAdd([`${rootKey}\\shell\\item3`, "/v", "Icon", "/d", "explorer.exe"]);
+    await runRegAdd([`${rootKey}\\shell\\item3\\command`, "/ve", "/d", `explorer.exe "${outboxDir}"`]);
+  };
+
+  await installFileVerb("HKCU\\Software\\Classes\\*\\shell\\SmartMPC", true);
+  await installFileVerb("HKCU\\Software\\Classes\\Directory\\shell\\SmartMPC", false);
+
+  const bgKey = "HKCU\\Software\\Classes\\Directory\\Background\\shell\\SmartMPC";
+  await runRegAdd([bgKey, "/v", "MUIVerb", "/d", "Smart MPC"]);
+  await runRegAdd([bgKey, "/v", "SubCommands", "/d", ""]);
+  await runRegAdd([bgKey, "/v", "Icon", "/d", "shell32.dll,137"]);
+  await runRegAdd([`${bgKey}\\shell\\clip`, "/ve", "/d", "Kirim Clipboard ke HP"]);
+  await runRegAdd([`${bgKey}\\shell\\clip`, "/v", "Icon", "/d", "shell32.dll,134"]);
+  await runRegAdd([`${bgKey}\\shell\\clip\\command`, "/ve", "/d", `wscript.exe "${vbsPath}" "--clipboard"`]);
+
+  return { ok: true, vbs_path: vbsPath };
+}
+
+async function dispatchTextOrLinkToPhone({ text, mode = "clipboard", targetDeviceId } = {}) {
+  const targetId = targetDeviceId !== undefined
+    ? String(targetDeviceId ?? "").trim()
+    : String(server.config.selected_target_device_id ?? "").trim();
+
+  let resolvedMode = mode;
+  const rawText = String(text ?? "");
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Teks / tautan tidak boleh kosong" };
+  }
+  if (resolvedMode === "auto") {
+    resolvedMode = /^https?:\/\/\S+$/i.test(trimmed) ? "link" : "clipboard";
+  }
+
+  let sentViaLan = false;
+  let sentViaCloud = false;
+
+  if (resolvedMode === "link") {
+    let targetUrl = trimmed;
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(targetUrl)) {
+      targetUrl = "https://" + targetUrl;
+    }
+    try {
+      if (server.running) {
+        sentViaLan = server.sendControlToTarget(targetId, {
+          type: "RECEIVE_LINK",
+          url: targetUrl
+        }) > 0;
+      }
+    } catch (lanErr) {
+      console.warn("[SendLink] LAN error:", lanErr.message);
+    }
+
+    if (firebaseSync.db) {
+      try {
+        await firebaseSync.sendLinkToPhone(targetUrl, targetId);
+        sentViaCloud = true;
+      } catch (cloudErr) {
+        console.warn("[SendLink] Cloud push error:", cloudErr.message);
+      }
+    }
+    if (!sentViaLan && !sentViaCloud) {
+      return { ok: false, error: "Gagal mengirim tautan (LAN & Cloud tidak tersedia)" };
+    }
+    return { ok: true, mode: "link", viaLan: sentViaLan, viaCloud: sentViaCloud };
+  }
+
+  try {
+    if (server.running) {
+      sentViaLan = server.sendControlToTarget(targetId, {
+        type: "RECEIVE_CLIPBOARD",
+        text: rawText
+      }) > 0;
+    }
+  } catch (lanErr) {
+    console.warn("[SendClipboard] LAN error:", lanErr.message);
+  }
+
+  if (firebaseSync.db) {
+    try {
+      await firebaseSync.sendClipboardToPhone(rawText, targetId);
+      sentViaCloud = true;
+    } catch (cloudErr) {
+      console.warn("[SendClipboard] Cloud push error:", cloudErr.message);
+    }
+  }
+
+  if (!sentViaLan && !sentViaCloud) {
+    return { ok: false, error: "Gagal mengirim teks ke HP (LAN & Cloud tidak tersedia)" };
+  }
+  return { ok: true, mode: "clipboard", viaLan: sentViaLan, viaCloud: sentViaCloud };
 }
 
 function handleLinksReceived(links) {
@@ -100,6 +355,32 @@ const server = new SmartMpcServer({
   mediaWorker,
   onUploadProgress: handleUploadProgress,
   onLinksReceived: handleLinksReceived,
+  onDirectSendDispatched: (result) => {
+    if (result?.ok) {
+      showDesktopNotice("Smart MPC", `Mengirim ${result.count} file langsung ke HP`, "success");
+    } else if (result?.error) {
+      showDesktopNotice("Smart MPC - Direct Send Gagal", result.error, "error");
+    }
+  },
+  onLocalSendClipboard: async ({ targetDeviceId }) => {
+    const clip = clipboard.readText();
+    if (!clip || !clip.trim()) {
+      showDesktopNotice("Smart MPC", "Clipboard Windows kosong", "error");
+      return { ok: false, error: "Clipboard kosong" };
+    }
+    const res = await dispatchTextOrLinkToPhone({
+      text: clip,
+      mode: "auto",
+      targetDeviceId
+    });
+    if (res.ok) {
+      const via = [res.viaLan ? "LAN" : null, res.viaCloud ? "Cloud" : null].filter(Boolean).join(" & ");
+      showDesktopNotice("Smart MPC", res.mode === "link" ? `Tautan clipboard dikirim ke HP (${via})` : `Teks clipboard dikirim ke HP (${via})`, "success");
+    } else {
+      showDesktopNotice("Smart MPC", res.error || "Gagal mengirim clipboard", "error");
+    }
+    return res;
+  },
   onRestartServer: () => {
     try {
       const tempDir = process.env.TEMP || app.getPath("temp");
@@ -183,6 +464,66 @@ explorer.exe "${exeTarget}"\r
     }
   }
 });
+
+function ensureQuickPopupWindow() {
+  if (quickPopupWindow && !quickPopupWindow.isDestroyed()) return quickPopupWindow;
+
+  quickPopupWindow = new BrowserWindow({
+    width: 460,
+    height: 475,
+    frame: false,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    backgroundColor: "#101417",
+    icon: iconPath,
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  quickPopupWindow.loadFile(join(rendererRoot, "quick-popup.html"));
+  quickPopupWindow.on("closed", () => {
+    quickPopupWindow = null;
+  });
+
+  return quickPopupWindow;
+}
+
+function toggleQuickPopupWindow() {
+  const win = ensureQuickPopupWindow();
+  if (win.isVisible()) {
+    win.hide();
+    return;
+  }
+
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const { x, y, width, height } = display.workArea;
+  win.setPosition(
+    Math.round(x + (width - 460) / 2),
+    Math.round(y + (height - 475) / 2)
+  );
+
+  const payload = {
+    state: server.state(),
+    clipboardText: clipboard.readText()
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once("did-finish-load", () => {
+      win.webContents.send("popup:opened", payload);
+      win.show();
+      win.focus();
+    });
+  } else {
+    win.webContents.send("popup:opened", payload);
+    win.show();
+    win.focus();
+  }
+}
 
 function openCamViewerWindow() {
   if (camViewerWindow && !camViewerWindow.isDestroyed()) {
@@ -520,6 +861,7 @@ function updateTrayMenu() {
   const running = server.running;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Show Smart MPC", click: showMainWindow },
+    { label: "Quick Send Menu (Ctrl+Alt+Z)", click: toggleQuickPopupWindow },
     { type: "separator" },
     {
       label: running ? "Server running" : "Server stopped",
@@ -566,14 +908,34 @@ async function startServerSafely() {
 }
 
 app.whenReady().then(async () => {
+  try {
+    ensureDirectSendHelperScript();
+  } catch (err) {
+    console.warn("[DirectSendScript] Failed to prepare script:", err.message);
+  }
   await startServerSafely();
   firebaseSync.start(10000);
   createTray();
   createWindow({ showOnReady: false });
+  ensureQuickPopupWindow();
+
+  const shortcut = server.config.quick_popup_shortcut || "CommandOrControl+Alt+Z";
+  try {
+    const registered = globalShortcut.register(shortcut, toggleQuickPopupWindow);
+    if (!registered) {
+      console.warn(`[Shortcut] Failed to register global shortcut: ${shortcut}`);
+    }
+  } catch (err) {
+    console.warn("[Shortcut] Error:", err.message);
+  }
 
   app.on("activate", () => {
     showMainWindow();
   });
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
 });
 
 app.on("before-quit", async (event) => {
@@ -596,12 +958,19 @@ ipcMain.handle("server:stop", async () => {
   return state;
 });
 ipcMain.handle("server:revokeDevice", (_event, deviceId) => server.revokeDevice(deviceId));
+ipcMain.handle("server:setTargetDevice", (_event, deviceId) => server.setTargetDevice(deviceId));
+ipcMain.handle("server:setAutoOpenInbox", (_event, enabled) => server.setAutoOpenInbox(enabled));
 ipcMain.handle("app:getStartupSettings", () => startupSettings());
 ipcMain.handle("app:setStartupEnabled", (_event, enabled) => setStartupEnabled(enabled));
+ipcMain.handle("app:installContextMenu", () => installWindowsContextMenu());
 
 ipcMain.handle("ui:copy", (_event, text) => {
   clipboard.writeText(String(text ?? ""));
   return true;
+});
+
+ipcMain.handle("ui:readClipboardText", () => {
+  return clipboard.readText();
 });
 
 ipcMain.handle("ui:openUrl", async (_event, url) => {
@@ -628,46 +997,77 @@ ipcMain.handle("ui:addFilesToOutbox", async () => {
   return server.addFilesToOutbox(selection.filePaths);
 });
 
-ipcMain.handle("server:sendLinkToPhone", async (_event, rawUrl) => {
-  const url = String(rawUrl ?? "").trim();
-  if (!url) {
-    return { ok: false, error: "Tautan tidak boleh kosong" };
+ipcMain.handle("server:sendLinkToPhone", async (_event, payload) => {
+  const url = typeof payload === "string" ? payload : payload?.url;
+  const targetDeviceId = typeof payload === "object" ? payload?.targetDeviceId : undefined;
+  const res = await dispatchTextOrLinkToPhone({ text: url, mode: "link", targetDeviceId });
+  if (res.ok) {
+    const via = [res.viaLan ? "LAN" : null, res.viaCloud ? "Cloud" : null].filter(Boolean).join(" & ");
+    showFloatingToast("Smart MPC", `Tautan dikirim ke HP (${via})`, "success");
   }
+  return res;
+});
 
-  let targetUrl = url;
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(targetUrl)) {
-    targetUrl = "https://" + targetUrl;
+ipcMain.handle("server:sendClipboardToPhone", async (_event, payload) => {
+  const textVal = typeof payload === "string" ? payload : payload?.text;
+  const targetDeviceId = typeof payload === "object" ? payload?.targetDeviceId : undefined;
+  const res = await dispatchTextOrLinkToPhone({ text: textVal, mode: "clipboard", targetDeviceId });
+  if (res.ok) {
+    const via = [res.viaLan ? "LAN" : null, res.viaCloud ? "Cloud" : null].filter(Boolean).join(" & ");
+    showFloatingToast("Smart MPC", `Teks dikirim ke Clipboard HP (${via})`, "success");
   }
+  return res;
+});
 
-  let sentViaLan = false;
-  let sentViaCloud = false;
-
+ipcMain.handle("server:pickAndDirectSendFiles", async (event, targetDeviceId) => {
+  const owner = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  const wasPopup = owner === quickPopupWindow;
+  if (wasPopup) isPopupDialogOpen = true;
   try {
-    if (server.running) {
-      server.broadcastControl({
-        type: "RECEIVE_LINK",
-        url: targetUrl
-      });
-      sentViaLan = true;
+    const selection = await dialog.showOpenDialog(owner, {
+      title: "Kirim file langsung ke HP",
+      properties: ["openFile", "multiSelections"]
+    });
+    if (selection.canceled || !selection.filePaths.length) {
+      return { ok: false, canceled: true };
     }
-  } catch (lanErr) {
-    console.warn("[SendLink] LAN broadcast error:", lanErr.message);
-  }
-
-  if (firebaseSync.db) {
-    try {
-      await firebaseSync.sendLinkToPhone(targetUrl);
-      sentViaCloud = true;
-    } catch (cloudErr) {
-      console.warn("[SendLink] Cloud push error:", cloudErr.message);
+    const res = server.directSendFiles(selection.filePaths, targetDeviceId);
+    if (res.ok) {
+      showFloatingToast("Smart MPC", `Mengirim ${res.count} file langsung ke HP`, "success");
+    } else if (res.error) {
+      showFloatingToast("Smart MPC - Direct Send Gagal", res.error, "error");
     }
+    return res;
+  } finally {
+    if (wasPopup) isPopupDialogOpen = false;
   }
+});
 
-  if (!sentViaLan && !sentViaCloud) {
-    return { ok: false, error: "Gagal mengirim link (koneksi LAN & Cloud tidak tersedia)" };
+ipcMain.handle("server:directSendFiles", (_event, payload) => {
+  const res = server.directSendFiles(payload?.paths ?? [], payload?.targetDeviceId);
+  if (res.ok) {
+    showFloatingToast("Smart MPC", `Mengirim ${res.count} file langsung ke HP`, "success");
+  } else if (res.error) {
+    showFloatingToast("Smart MPC - Direct Send Gagal", res.error, "error");
   }
+  return res;
+});
 
-  return { ok: true, viaLan: sentViaLan, viaCloud: sentViaCloud };
+ipcMain.handle("popup:open", () => {
+  toggleQuickPopupWindow();
+  return true;
+});
+
+ipcMain.handle("popup:hide", () => {
+  if (quickPopupWindow && !quickPopupWindow.isDestroyed()) {
+    quickPopupWindow.hide();
+  }
+  return true;
+});
+
+ipcMain.handle("popup:setDialogOpen", (_event, flag) => {
+  isPopupDialogOpen = Boolean(flag);
+  return true;
 });
 
 ipcMain.handle("cam:openViewer", () => {

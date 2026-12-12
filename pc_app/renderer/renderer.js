@@ -23,6 +23,13 @@ const logList = document.querySelector("#logList");
 const logCount = document.querySelector("#logCount");
 const sendLinkInput = document.querySelector("#sendLinkInput");
 const sendLinkButton = document.querySelector("#sendLinkButton");
+const sendClipboardButton = document.querySelector("#sendClipboardButton");
+const directSendFilesButton = document.querySelector("#directSendFilesButton");
+const targetDeviceSelect = document.querySelector("#targetDeviceSelect");
+const pasteToInputButton = document.querySelector("#pasteToInputButton");
+const openQuickPopupButton = document.querySelector("#openQuickPopupButton");
+const installMenuButton = document.querySelector("#installMenuButton");
+const autoOpenInboxToggle = document.querySelector("#autoOpenInboxToggle");
 const sendLinkFeedback = document.querySelector("#sendLinkFeedback");
 const openCamViewerButton = document.querySelector("#openCamViewerButton");
 
@@ -95,7 +102,8 @@ function renderDevices(devices) {
     const name = document.createElement("strong");
     name.textContent = device.name || "Android device";
     const meta = document.createElement("span");
-    meta.textContent = `Trusted ${formatDate(device.trusted_at)} | Last seen ${formatDate(device.last_seen_at)}`;
+    const onlineBadge = device.online ? "Online • " : "";
+    meta.textContent = `${onlineBadge}Trusted ${formatDate(device.trusted_at)} | Last seen ${formatDate(device.last_seen_at)}`;
     body.append(name, meta);
 
     const button = document.createElement("button");
@@ -198,8 +206,34 @@ function render(state) {
   renderBaseUrls(state?.base_urls ?? []);
   renderOutbox(state?.outbox_files ?? []);
   renderDevices(state?.trusted_devices ?? []);
+  renderTargetSelect(state);
+  if (autoOpenInboxToggle) {
+    autoOpenInboxToggle.checked = state?.auto_open_inbox !== false;
+  }
   renderLogs(state?.request_log ?? []);
   showError(state?.startup_error ?? "");
+}
+
+function renderTargetSelect(state) {
+  if (!targetDeviceSelect) return;
+  const devices = state?.trusted_devices ?? [];
+  const selectedId = state?.selected_target_device_id ?? "";
+  clearChildren(targetDeviceSelect);
+
+  const allOpt = document.createElement("option");
+  allOpt.value = "";
+  const onlineCount = devices.filter((d) => d.online).length;
+  allOpt.textContent = `Semua Perangkat (${onlineCount} online)`;
+  targetDeviceSelect.append(allOpt);
+
+  for (const device of devices) {
+    const opt = document.createElement("option");
+    opt.value = device.id;
+    opt.textContent = `${device.name || "Android device"} (${device.online ? "Online" : "Offline"})`;
+    targetDeviceSelect.append(opt);
+  }
+
+  targetDeviceSelect.value = devices.some((d) => d.id === selectedId) ? selectedId : "";
 }
 
 let showToken = false;
@@ -471,14 +505,11 @@ async function handleSendLink() {
   sendLinkButton.textContent = "Mengirim...";
 
   try {
-    const res = await api.sendLinkToPhone(url);
+    const targetId = targetDeviceSelect?.value ?? "";
+    const res = await api.sendLinkToPhone(url, targetId);
     if (res?.ok) {
       sendLinkInput.value = "";
-      const via = res.viaLan && res.viaCloud
-        ? "LAN & Cloud"
-        : res.viaLan
-        ? "LAN"
-        : "Cloud";
+      const via = [res.viaLan ? "LAN" : null, res.viaCloud ? "Cloud" : null].filter(Boolean).join(" & ");
       showSendLinkFeedback(`✓ Tautan berhasil dikirim ke HP (${via})`, "success");
     } else {
       showSendLinkFeedback(res?.error || "Gagal mengirim tautan", "error");
@@ -487,15 +518,112 @@ async function handleSendLink() {
     showSendLinkFeedback("Error: " + (err.message || err), "error");
   } finally {
     sendLinkButton.disabled = false;
-    sendLinkButton.textContent = "Kirim";
+    sendLinkButton.textContent = "Kirim Link";
   }
+}
+
+async function handleSendClipboard() {
+  if (!sendLinkInput || !sendClipboardButton) return;
+  const text = sendLinkInput.value;
+  if (!text.trim()) {
+    showSendLinkFeedback("Teks tidak boleh kosong", "error");
+    sendLinkInput.focus();
+    return;
+  }
+
+  sendClipboardButton.disabled = true;
+  sendClipboardButton.textContent = "Mengirim...";
+
+  try {
+    const targetId = targetDeviceSelect?.value ?? "";
+    const res = await api.sendClipboardToPhone(text, targetId);
+    if (res?.ok) {
+      sendLinkInput.value = "";
+      const via = [res.viaLan ? "LAN" : null, res.viaCloud ? "Cloud" : null].filter(Boolean).join(" & ");
+      showSendLinkFeedback(`✓ Teks dikirim ke Clipboard HP (${via})`, "success");
+    } else {
+      showSendLinkFeedback(res?.error || "Gagal mengirim teks", "error");
+    }
+  } catch (err) {
+    showSendLinkFeedback("Error: " + (err.message || err), "error");
+  } finally {
+    sendClipboardButton.disabled = false;
+    sendClipboardButton.textContent = "Clipboard HP";
+  }
+}
+
+if (targetDeviceSelect) {
+  targetDeviceSelect.addEventListener("change", async () => {
+    currentState = await api.setTargetDevice(targetDeviceSelect.value);
+    render(currentState);
+  });
+}
+
+if (pasteToInputButton && sendLinkInput) {
+  pasteToInputButton.addEventListener("click", async () => {
+    const text = await api.readClipboardText();
+    sendLinkInput.value = text || "";
+    sendLinkInput.focus();
+  });
+}
+
+if (openQuickPopupButton) {
+  openQuickPopupButton.addEventListener("click", () => api.openQuickPopup());
+}
+
+if (sendClipboardButton) {
+  sendClipboardButton.addEventListener("click", handleSendClipboard);
+}
+
+if (directSendFilesButton) {
+  directSendFilesButton.addEventListener("click", async () => {
+    directSendFilesButton.disabled = true;
+    try {
+      const res = await api.pickAndDirectSendFiles(targetDeviceSelect?.value ?? "");
+      if (res?.canceled) return;
+      if (res?.ok) {
+        showSendLinkFeedback(`✓ Mengirim ${res.count} file langsung ke HP`, "success");
+      } else {
+        showSendLinkFeedback(res?.error || "Gagal mengirim file", "error");
+      }
+    } catch (err) {
+      showSendLinkFeedback("Error: " + (err.message || err), "error");
+    } finally {
+      directSendFilesButton.disabled = false;
+    }
+  });
+}
+
+if (autoOpenInboxToggle) {
+  autoOpenInboxToggle.addEventListener("change", async () => {
+    currentState = await api.setAutoOpenInbox(autoOpenInboxToggle.checked);
+    render(currentState);
+  });
+}
+
+if (installMenuButton) {
+  installMenuButton.addEventListener("click", async () => {
+    installMenuButton.disabled = true;
+    try {
+      const res = await api.installContextMenu();
+      installMenuButton.textContent = res?.ok ? "✓ Menu Klik-Kanan Terpasang!" : "Gagal pasang menu";
+      setTimeout(() => {
+        installMenuButton.textContent = "Pasang Menu Klik-Kanan Windows";
+      }, 2500);
+    } catch (err) {
+      installMenuButton.textContent = "Error: " + err.message;
+    } finally {
+      installMenuButton.disabled = false;
+    }
+  });
 }
 
 if (sendLinkButton && sendLinkInput) {
   sendLinkButton.addEventListener("click", handleSendLink);
   sendLinkInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      handleSendLink();
+    if (e.key === "Enter" && e.ctrlKey) {
+      e.preventDefault();
+      handleSendClipboard();
     }
   });
 }

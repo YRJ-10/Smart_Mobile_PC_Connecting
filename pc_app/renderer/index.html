@@ -84,6 +84,16 @@
               <button id="openOutboxButton" type="button">Open Outbox</button>
               <button id="addOutboxFilesButton" type="button">Add Files</button>
             </div>
+            <div class="folder-actions" style="margin-top:8px;">
+              <button id="installMenuButton" type="button" class="secondary-action">Pasang Menu Klik-Kanan Windows</button>
+            </div>
+            <label class="toggle-row compact-toggle" style="margin-top:10px; margin-bottom:0;">
+              <input id="autoOpenInboxToggle" type="checkbox">
+              <span>
+                <strong>Auto-buka Inbox saat terima file</strong>
+                <small>Terbuka 1x saja setelah semua file batch selesai.</small>
+              </span>
+            </label>
             <p>Inbox receives phone uploads. Outbox is where PC files are shared to phone.</p>
             <div id="outboxFileList" class="mini-list"></div>
           </div>
@@ -106,12 +116,22 @@
 
           <div class="panel send-link-panel">
             <div class="panel-header">
-              <h2>Kirim Tautan ke HP</h2>
+              <h2>Kirim Cepat ke HP</h2>
+              <button id="openQuickPopupButton" type="button" class="mini-pill-btn" title="Shortcut Global: Ctrl+Alt+Z">Ctrl+Alt+Z</button>
             </div>
-            <p>Kirim link langsung ke layar HP via LAN atau Cloud.</p>
-            <div class="send-link-form">
-              <input id="sendLinkInput" type="text" placeholder="https://..." autocomplete="off" spellcheck="false">
-              <button id="sendLinkButton" type="button">Kirim</button>
+            <p>Ketik kalimat, tempel link, atau kirim file langsung ke perangkat target.</p>
+            <div class="target-row">
+              <label for="targetDeviceSelect">Target</label>
+              <select id="targetDeviceSelect"></select>
+            </div>
+            <div class="send-textarea-wrap">
+              <textarea id="sendLinkInput" rows="3" placeholder="Ketik teks untuk Clipboard HP atau tempel URL..." spellcheck="false"></textarea>
+              <button id="pasteToInputButton" type="button" class="mini-pill-btn" title="Ambil isi Clipboard Windows">Paste Clipboard</button>
+            </div>
+            <div class="send-action-grid">
+              <button id="sendClipboardButton" type="button" class="btn-primary-soft">Clipboard HP</button>
+              <button id="sendLinkButton" type="button">Kirim Link</button>
+              <button id="directSendFilesButton" type="button">Kirim File (Direct)</button>
             </div>
             <div id="sendLinkFeedback" class="send-link-feedback hidden"></div>
           </div>

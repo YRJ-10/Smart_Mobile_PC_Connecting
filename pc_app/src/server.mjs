@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import {
   copyFileSync,
+  createReadStream,
   createWriteStream,
   existsSync,
   readFileSync,
@@ -226,16 +227,35 @@ export class SmartMpcServer {
   #mediaSignaling;
   #mediaSessionManager;
   #sessions = new Map();
+  #directFiles = new Map();
+  #pendingDirectPaths = [];
+  #pendingDirectTarget = "";
+  #directDebounceTimer = null;
+  #uploadBatchTimers = new Map();
+  #legacyUploadTimer = null;
   #server = null;
   #startedAt = null;
 
-  constructor({ config = loadOrCreateConfig(), requestLog = new RequestLog(), mediaWorker = null, onUploadProgress = null, onLinksReceived = null, onUrlIntent = null, onCameraSignal = null, onRestartServer = null } = {}) {
+  constructor({
+    config = loadOrCreateConfig(),
+    requestLog = new RequestLog(),
+    mediaWorker = null,
+    onUploadProgress = null,
+    onLinksReceived = null,
+    onUrlIntent = null,
+    onCameraSignal = null,
+    onRestartServer = null,
+    onDirectSendDispatched = null,
+    onLocalSendClipboard = null
+  } = {}) {
     this.#config = config;
     this.onUploadProgress = onUploadProgress;
     this.onLinksReceived = onLinksReceived;
     this.onUrlIntent = onUrlIntent;
     this.onCameraSignal = onCameraSignal;
     this.onRestartServer = onRestartServer;
+    this.onDirectSendDispatched = onDirectSendDispatched;
+    this.onLocalSendClipboard = onLocalSendClipboard;
     this.#requestLog = requestLog;
     this.#controlServer = new ControlServer({ config: this.#config, requestLog: this.#requestLog });
     this.#controlServer.on("camera_signal", (signal, socket) => {
@@ -264,6 +284,7 @@ export class SmartMpcServer {
 
   state() {
     const port = Number(this.#config.port ?? DEFAULT_PORT);
+    const connectedIds = new Set(this.#controlServer.connectedDeviceIds());
     return {
       app: APP_NAME,
       running: this.running,
@@ -278,6 +299,9 @@ export class SmartMpcServer {
       inbox_dir: this.#config.inbox_dir,
       outbox_dir: this.#config.outbox_dir,
       outbox_files: listFiles(this.#config.outbox_dir),
+      selected_target_device_id: this.#config.selected_target_device_id ?? "",
+      quick_popup_shortcut: this.#config.quick_popup_shortcut ?? "CommandOrControl+Alt+Z",
+      auto_open_inbox: this.#config.auto_open_inbox !== false,
       active_sessions: this.#sessions.size,
       control: this.#controlServer.state(),
       discovery: this.#discoveryServer.state(),
@@ -287,6 +311,7 @@ export class SmartMpcServer {
       trusted_devices: Object.entries(this.#config.trusted_devices ?? {}).map(([id, device]) => ({
         id,
         name: device.name,
+        online: connectedIds.has(id),
         trusted_at: device.trusted_at,
         last_seen_at: device.last_seen_at ?? null
       })),
@@ -332,6 +357,18 @@ export class SmartMpcServer {
   }
 
   async stop() {
+    if (this.#directDebounceTimer) {
+      clearTimeout(this.#directDebounceTimer);
+      this.#directDebounceTimer = null;
+    }
+    if (this.#legacyUploadTimer) {
+      clearTimeout(this.#legacyUploadTimer);
+      this.#legacyUploadTimer = null;
+    }
+    for (const item of this.#uploadBatchTimers.values()) {
+      if (item?.timer) clearTimeout(item.timer);
+    }
+    this.#uploadBatchTimers.clear();
     await this.#controlServer
       .stop()
       .catch((error) => this.#requestLog.add("control_error", { error: error.message }));
@@ -377,6 +414,151 @@ export class SmartMpcServer {
     this.#controlServer.broadcast(payload);
   }
 
+  sendControlToTarget(targetDeviceId, payload) {
+    return this.#controlServer.sendToDevice(targetDeviceId, payload);
+  }
+
+  setTargetDevice(deviceId) {
+    const cleanId = String(deviceId ?? "").trim();
+    const valid = cleanId && cleanId !== "all" && this.#config.trusted_devices?.[cleanId] ? cleanId : "";
+    this.#config.selected_target_device_id = valid;
+    saveConfig(this.#config);
+    return this.state();
+  }
+
+  setAutoOpenInbox(enabled) {
+    this.#config.auto_open_inbox = Boolean(enabled);
+    saveConfig(this.#config);
+    return this.state();
+  }
+
+  directSendFiles(inputPaths, targetDeviceId = this.#config.selected_target_device_id) {
+    const expanded = collectFilesRecursively(inputPaths ?? []);
+    if (!expanded.length) {
+      return { ok: false, error: "Tidak ada file valid untuk dikirim", count: 0, sent_clients: 0 };
+    }
+
+    const batchId = randomUUID().replaceAll("-", "");
+    const files = [];
+    for (const fileInfo of expanded) {
+      const id = randomUUID().replaceAll("-", "");
+      this.#directFiles.set(id, {
+        id,
+        name: fileInfo.name,
+        path: fileInfo.path,
+        bytes: fileInfo.bytes,
+        created_at: Date.now()
+      });
+      files.push({
+        id,
+        name: fileInfo.name,
+        bytes: fileInfo.bytes
+      });
+    }
+    this.#pruneDirectFiles();
+
+    const target = String(targetDeviceId ?? "").trim();
+    const sentClients = this.sendControlToTarget(target, {
+      type: "RECEIVE_FILES",
+      batch_id: batchId,
+      files
+    });
+
+    this.#requestLog.add("direct_send_dispatched", {
+      count: files.length,
+      clients: sentClients,
+      target: target || "all"
+    });
+
+    if (sentClients === 0) {
+      return {
+        ok: false,
+        error: "Tidak ada HP yang sedang terhubung di LAN (pastikan app Smart MPC di HP aktif)",
+        batch_id: batchId,
+        count: files.length,
+        sent_clients: 0
+      };
+    }
+
+    return {
+      ok: true,
+      batch_id: batchId,
+      count: files.length,
+      sent_clients: sentClients
+    };
+  }
+
+  #queueLocalDirectSend(paths, targetDeviceId = this.#config.selected_target_device_id) {
+    for (const item of paths ?? []) {
+      const clean = String(item ?? "").trim();
+      if (clean && !this.#pendingDirectPaths.includes(clean)) {
+        this.#pendingDirectPaths.push(clean);
+      }
+    }
+    if (targetDeviceId !== undefined) {
+      this.#pendingDirectTarget = String(targetDeviceId ?? "").trim();
+    }
+    if (this.#directDebounceTimer) clearTimeout(this.#directDebounceTimer);
+    this.#directDebounceTimer = setTimeout(() => {
+      const queued = [...this.#pendingDirectPaths];
+      const target = this.#pendingDirectTarget || this.#config.selected_target_device_id || "";
+      this.#pendingDirectPaths = [];
+      this.#pendingDirectTarget = "";
+      this.#directDebounceTimer = null;
+      const result = this.directSendFiles(queued, target);
+      if (this.onDirectSendDispatched) {
+        this.onDirectSendDispatched(result);
+      }
+    }, 450);
+  }
+
+  #pruneDirectFiles() {
+    if (this.#directFiles.size <= 5000) return;
+    const entries = [...this.#directFiles.entries()].sort((a, b) => a[1].created_at - b[1].created_at);
+    const removeCount = entries.length - 4000;
+    for (let i = 0; i < removeCount; i += 1) {
+      this.#directFiles.delete(entries[i][0]);
+    }
+  }
+
+  #scheduleOpenInboxForUpload(target, { batchId = "", batchIndex = 1, batchTotal = 1 } = {}) {
+    if (platform() !== "win32" || this.#config.auto_open_inbox === false) return;
+
+    const openOnce = (openTargetPath, selectFile) => {
+      if (selectFile) {
+        execFile("explorer.exe", ["/select,", openTargetPath], () => {});
+      } else {
+        execFile("explorer.exe", [this.#config.inbox_dir], () => {});
+      }
+    };
+
+    if (batchId && batchTotal > 1) {
+      const existing = this.#uploadBatchTimers.get(batchId);
+      if (existing?.timer) clearTimeout(existing.timer);
+
+      if (batchIndex >= batchTotal) {
+        this.#uploadBatchTimers.delete(batchId);
+        openOnce(target, false);
+        return;
+      }
+
+      const fallbackTimer = setTimeout(() => {
+        this.#uploadBatchTimers.delete(batchId);
+        openOnce(target, false);
+      }, 6000);
+      this.#uploadBatchTimers.set(batchId, { timer: fallbackTimer, lastTarget: target });
+      return;
+    }
+
+    if (this.#legacyUploadTimer) clearTimeout(this.#legacyUploadTimer);
+    const delayMs = batchId ? 150 : 1200;
+    const capturedTarget = target;
+    this.#legacyUploadTimer = setTimeout(() => {
+      this.#legacyUploadTimer = null;
+      openOnce(capturedTarget, true);
+    }, delayMs);
+  }
+
   sendCameraSignal(payload) {
     this.#controlServer.sendCameraSignal(payload);
   }
@@ -420,6 +602,48 @@ export class SmartMpcServer {
       return;
     }
 
+    if (req.method === "POST" && route === "/api/local/direct-send") {
+      if (!isLoopbackRequest(req)) {
+        sendJson(res, 403, { ok: false, error: "Forbidden" });
+        return;
+      }
+      try {
+        const body = await readJson(req);
+        const list = Array.isArray(body.paths) ? body.paths : body.path ? [body.path] : [];
+        if (!list.length) throw new Error("Missing path");
+        const target = body.target_device_id !== undefined
+          ? String(body.target_device_id ?? "").trim()
+          : this.#config.selected_target_device_id;
+        this.#queueLocalDirectSend(list, target);
+        sendJson(res, 202, { ok: true, queued: list.length });
+      } catch (error) {
+        sendJson(res, 400, { ok: false, error: error.message });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && route === "/api/local/send-clipboard") {
+      if (!isLoopbackRequest(req)) {
+        sendJson(res, 403, { ok: false, error: "Forbidden" });
+        return;
+      }
+      try {
+        const body = await readJson(req);
+        const target = body.target_device_id !== undefined
+          ? String(body.target_device_id ?? "").trim()
+          : this.#config.selected_target_device_id;
+        if (this.onLocalSendClipboard) {
+          const result = await this.onLocalSendClipboard({ targetDeviceId: target });
+          sendJson(res, 200, result ?? { ok: true });
+        } else {
+          sendJson(res, 503, { ok: false, error: "Clipboard handler unavailable" });
+        }
+      } catch (error) {
+        sendJson(res, 400, { ok: false, error: error.message });
+      }
+      return;
+    }
+
     if (isMediaSignalingRoute(route)) {
       const deviceId = this.#authorizedDeviceId(req);
       if (!deviceId) {
@@ -445,6 +669,7 @@ export class SmartMpcServer {
       (route === "/api/clipboard" ||
         route === "/api/request-files" ||
         route === "/api/request-files/download" ||
+        route === "/api/direct-files/download" ||
         route === "/api/server/state");
     const protectedPost = req.method === "POST" && (route === "/api/intent" || route === "/api/files" || route === "/api/links" || route === "/api/server/restart" || sessionPost);
 
@@ -520,39 +745,82 @@ export class SmartMpcServer {
       return;
     }
 
+    if (req.method === "GET" && route === "/api/direct-files/download") {
+      try {
+        const fileId = String(requestUrl.searchParams.get("id") ?? "").trim();
+        const entry = this.#directFiles.get(fileId);
+        if (!entry || !existsSync(entry.path) || !statSync(entry.path).isFile()) {
+          sendJson(res, 404, { ok: false, error: "Direct file not found" });
+          return;
+        }
+
+        const stats = statSync(entry.path);
+        this.#requestLog.add("direct_file_downloaded", { filename: entry.name, bytes: stats.size });
+        res.writeHead(200, {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": stats.size,
+          "Content-Disposition": `attachment; filename="${safeFilename(entry.name)}"`,
+          "Access-Control-Allow-Origin": "*"
+        });
+        const stream = createReadStream(entry.path);
+        stream.on("error", () => {
+          if (!res.headersSent) sendJson(res, 500, { ok: false, error: "Read failed" });
+          else res.destroy();
+        });
+        stream.pipe(res);
+      } catch (error) {
+        sendJson(res, 400, { ok: false, error: error.message });
+      }
+      return;
+    }
+
     if (req.method === "POST" && route === "/api/files") {
       try {
         const filename = requestUrl.searchParams.get("filename") ?? `upload-${Date.now()}.bin`;
         const target = uniquePath(this.#config.inbox_dir, filename);
-        
+        const batchId = String(req.headers["x-batch-id"] ?? "").trim();
+        const batchIndex = Math.max(1, parseInt(req.headers["x-batch-index"] || "1", 10) || 1);
+        const batchTotal = Math.max(1, parseInt(req.headers["x-batch-total"] || "1", 10) || 1);
+
         const totalSize = parseInt(req.headers["x-file-size"] || "0", 10);
         await new Promise((resolve, reject) => {
           const writeStream = createWriteStream(target);
           let bytesWritten = 0;
           let lastPercent = -1;
-          
+
           req.on("data", (chunk) => {
             bytesWritten += chunk.length;
             if (this.onUploadProgress && totalSize > 0) {
               const percent = Math.floor((bytesWritten * 100) / totalSize);
               if (percent !== lastPercent && (percent === 100 || percent - lastPercent >= 1)) {
                 lastPercent = percent;
-                this.onUploadProgress(filename, percent);
+                this.onUploadProgress(filename, percent, {
+                  batchId,
+                  batchIndex,
+                  batchTotal
+                });
               }
             }
           });
-          
+
           req.pipe(writeStream);
-          
+
           writeStream.on("finish", () => resolve(bytesWritten));
           writeStream.on("error", reject);
           req.on("error", (err) => {
-             writeStream.destroy();
-             reject(err);
+            writeStream.destroy();
+            reject(err);
           });
         }).then((bytes) => {
-          this.#requestLog.add("file_uploaded", { filename: parse(target).base, bytes });
-          if (platform() === "win32") execFile("explorer.exe", ["/select,", target], () => {});
+          if (this.onUploadProgress && totalSize === 0) {
+            this.onUploadProgress(filename, 100, { batchId, batchIndex, batchTotal });
+          }
+          this.#requestLog.add("file_uploaded", {
+            filename: parse(target).base,
+            bytes,
+            ...(batchTotal > 1 ? { batch: `${batchIndex}/${batchTotal}` } : {})
+          });
+          this.#scheduleOpenInboxForUpload(target, { batchId, batchIndex, batchTotal });
           sendJson(res, 200, { ok: true, saved_to: parse(target).base, bytes });
         });
       } catch (error) {
@@ -835,4 +1103,50 @@ export async function readJson(req) {
   const body = await readBody(req);
   if (!body.length) return {};
   return JSON.parse(body.toString("utf8"));
+}
+
+function isLoopbackRequest(req) {
+  const addr = String(req.socket?.remoteAddress ?? "").trim();
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+function collectFilesRecursively(inputPaths, maxFiles = 5000) {
+  const results = [];
+  const seen = new Set();
+
+  const visit = (rawPath) => {
+    if (results.length >= maxFiles) return;
+    const resolvedPath = resolve(String(rawPath ?? ""));
+    if (!resolvedPath || seen.has(resolvedPath) || !existsSync(resolvedPath)) return;
+    seen.add(resolvedPath);
+
+    let stats;
+    try {
+      stats = statSync(resolvedPath);
+    } catch {
+      return;
+    }
+
+    if (stats.isFile()) {
+      results.push({
+        name: parse(resolvedPath).base,
+        path: resolvedPath,
+        bytes: stats.size
+      });
+    } else if (stats.isDirectory()) {
+      try {
+        for (const entry of readdirSync(resolvedPath, { withFileTypes: true })) {
+          if (results.length >= maxFiles) break;
+          visit(join(resolvedPath, entry.name));
+        }
+      } catch {
+        // Skip unreadable directories.
+      }
+    }
+  };
+
+  for (const path of inputPaths) {
+    visit(path);
+  }
+  return results;
 }

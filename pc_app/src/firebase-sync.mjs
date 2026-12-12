@@ -140,7 +140,7 @@ export class FirebaseSync {
     }
   }
 
-  async sendLinkToPhone(url) {
+  async sendLinkToPhone(url, targetDeviceId = "") {
     if (!this.db) {
       throw new Error("Cloud sync disabled (no database)");
     }
@@ -148,10 +148,35 @@ export class FirebaseSync {
     if (!cleanUrl) {
       throw new Error("URL cannot be empty");
     }
-    return await this.db.collection("smart_mpc_phone_queue").add({
+    const cleanTarget = String(targetDeviceId ?? "").trim();
+    const payload = {
       type: "link",
       url: cleanUrl,
       createdAt: Date.now()
-    });
+    };
+    if (cleanTarget && cleanTarget !== "all") {
+      payload.targetDeviceId = cleanTarget;
+    }
+    return await this.db.collection("smart_mpc_phone_queue").add(payload);
+  }
+
+  async sendClipboardToPhone(text, targetDeviceId = "") {
+    if (!this.db) {
+      throw new Error("Cloud sync disabled (no database)");
+    }
+    const cleanText = String(text ?? "");
+    if (!cleanText.trim()) {
+      throw new Error("Clipboard text cannot be empty");
+    }
+    const cleanTarget = String(targetDeviceId ?? "").trim();
+    const payload = {
+      type: "clipboard",
+      text: cleanText,
+      createdAt: Date.now()
+    };
+    if (cleanTarget && cleanTarget !== "all") {
+      payload.targetDeviceId = cleanTarget;
+    }
+    return await this.db.collection("smart_mpc_phone_queue").add(payload);
   }
 }

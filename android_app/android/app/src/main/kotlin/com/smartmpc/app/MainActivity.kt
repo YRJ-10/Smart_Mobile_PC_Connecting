@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Bundle
-import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,7 +15,6 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 
 class MainActivity : FlutterActivity() {
     private val channelName = "smart_mpc/preferences"
@@ -36,10 +34,16 @@ class MainActivity : FlutterActivity() {
                 channel?.invokeMethod("linksQueued", count)
             }
         }
+        TransferEventBus.listener = { event ->
+            runOnUiThread {
+                channel?.invokeMethod("transferProgress", event)
+            }
+        }
     }
 
     override fun onDestroy() {
         ShareEventBus.listener = null
+        TransferEventBus.listener = null
         super.onDestroy()
     }
 
@@ -120,6 +124,27 @@ class MainActivity : FlutterActivity() {
                             deviceToken = args["deviceToken"] as? String ?: "",
                         )
                         result.success(downloadId)
+                    }
+                    "downloadDirectBatch" -> {
+                        val args = call.arguments as Map<*, *>
+                        val baseUrl = args["baseUrl"] as? String ?: ""
+                        val deviceId = args["deviceId"] as? String ?: ""
+                        val deviceToken = args["deviceToken"] as? String ?: ""
+                        val batchId = args["batchId"] as? String ?: ""
+                        val filesJson = args["filesJson"] as? String ?: "[]"
+                        if (baseUrl.isBlank() || deviceId.isBlank() || deviceToken.isBlank()) {
+                            result.error("MISSING_CONFIG", "Missing trusted PC config", null)
+                        } else {
+                            FileTransferService.startDownloadBatch(
+                                context = applicationContext,
+                                baseUrl = baseUrl,
+                                deviceId = deviceId,
+                                deviceToken = deviceToken,
+                                batchId = batchId,
+                                filesJson = filesJson,
+                            )
+                            result.success(true)
+                        }
                     }
                     "consumeInitialDeepLink" -> {
                         val link = latestDeepLink ?: prefs.getString(NfcLaunchActivity.PREF_PENDING_DEEP_LINK, null)
@@ -271,17 +296,18 @@ class MainActivity : FlutterActivity() {
             return
         }
 
-        Thread {
-            val message = runCatching {
-                uploadFiles(config, uris)
-                "${uris.size} file(s) sent to PC"
-            }.getOrElse { error ->
-                "File upload failed: ${error.message ?: "unknown error"}"
-            }
-            runOnUiThread {
-                channel?.invokeMethod("nativeStatus", message)
-            }
-        }.start()
+        if (config.baseUrl.isBlank() || config.deviceId.isBlank() || config.deviceToken.isBlank()) {
+            channel?.invokeMethod("nativeStatus", "File upload failed: Missing trusted PC config")
+            return
+        }
+
+        FileTransferService.startUploadBatch(
+            context = applicationContext,
+            baseUrl = config.baseUrl,
+            deviceId = config.deviceId,
+            deviceToken = config.deviceToken,
+            uris = uris,
+        )
     }
 
     private fun selectedUris(data: Intent): List<Uri> {
@@ -295,97 +321,6 @@ class MainActivity : FlutterActivity() {
             data.data?.let { uris.add(it) }
         }
         return uris
-    }
-
-    private fun uploadFiles(config: UploadConfig, uris: List<Uri>) {
-        if (config.baseUrl.isBlank() || config.deviceId.isBlank() || config.deviceToken.isBlank()) {
-            throw IllegalStateException("Missing trusted PC config")
-        }
-
-        for ((index, uri) in uris.withIndex()) {
-            uploadFile(config, uri, index + 1, uris.size)
-        }
-    }
-
-    private fun uploadFile(config: UploadConfig, uri: Uri, index: Int, totalFiles: Int) {
-        val filename = fileName(uri)
-        val totalBytes = fileSize(uri)
-        notifyNativeStatus("Uploading $filename ($index/$totalFiles)")
-        val encodedName = URLEncoder.encode(filename, Charsets.UTF_8.name())
-        val connection = URL("${config.baseUrl.trimEnd('/')}/api/files?filename=$encodedName")
-            .openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 3000
-        connection.readTimeout = 30000
-        connection.doOutput = true
-        connection.setChunkedStreamingMode(0)
-        connection.setRequestProperty("Content-Type", "application/octet-stream")
-        connection.setRequestProperty("X-Device-Id", config.deviceId)
-        connection.setRequestProperty("X-Device-Token", config.deviceToken)
-        connection.setRequestProperty("X-File-Size", totalBytes.toString())
-
-        contentResolver.openInputStream(uri)?.use { input ->
-            connection.outputStream.use { output ->
-                val buffer = ByteArray(64 * 1024)
-                var uploaded = 0L
-                var lastPercent = -1
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                    uploaded += read
-                    if (totalBytes > 0) {
-                        val percent = ((uploaded * 100) / totalBytes).toInt()
-                        if (percent != lastPercent && (percent == 100 || percent - lastPercent >= 5)) {
-                            lastPercent = percent
-                            notifyNativeStatus("Uploading $filename $percent%")
-                        }
-                    } else if (uploaded % (8L * 1024L * 1024L) < read) {
-                        notifyNativeStatus("Uploading $filename ${uploaded / (1024L * 1024L)} MB")
-                    }
-                }
-            }
-        } ?: throw IllegalStateException("Cannot read selected file")
-
-        val responseCode = connection.responseCode
-        val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-        val responseText = responseStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (responseCode !in 200..299) throw IllegalStateException("HTTP $responseCode")
-
-        val response = JSONObject(responseText)
-        if (!response.optBoolean("ok", false)) {
-            throw IllegalStateException(response.optString("error", "Upload failed"))
-        }
-        notifyNativeStatus("Uploaded $filename")
-    }
-
-    private fun fileName(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) {
-                    val name = cursor.getString(index)
-                    if (!name.isNullOrBlank()) return name
-                }
-            }
-        }
-        return "upload-${System.currentTimeMillis()}"
-    }
-
-    private fun fileSize(uri: Uri): Long {
-        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (index >= 0) return cursor.getLong(index)
-            }
-        }
-        return -1L
-    }
-
-    private fun notifyNativeStatus(message: String) {
-        runOnUiThread {
-            channel?.invokeMethod("nativeStatus", message)
-        }
     }
 
     private fun downloadToDownloads(

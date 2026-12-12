@@ -2,6 +2,8 @@ package com.smartmpc.app
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,10 +18,28 @@ class ShareReceiverActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (intent.action == Intent.ACTION_SEND && "text/plain" == intent.type) {
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-            if (text != null) {
-                sendOrQueueSharedText(text)
+        when (intent?.action) {
+            Intent.ACTION_SEND -> {
+                val streamUri = singleStreamUri(intent)
+                if (streamUri != null) {
+                    sendSharedFiles(listOf(streamUri))
+                } else {
+                    val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    if (!text.isNullOrBlank()) {
+                        sendOrQueueSharedText(text)
+                    } else {
+                        showToast("Tidak ada data yang dapat dikirim")
+                    }
+                }
+            }
+
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = multipleStreamUris(intent)
+                if (uris.isNotEmpty()) {
+                    sendSharedFiles(uris)
+                } else {
+                    showToast("Tidak ada file yang dapat dikirim")
+                }
             }
         }
 
@@ -27,8 +47,62 @@ class ShareReceiverActivity : Activity() {
         finish()
     }
 
+    private fun singleStreamUri(intent: Intent): Uri? {
+        val extra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        if (extra != null) return extra
+        val clip = intent.clipData
+        if (clip != null && clip.itemCount > 0) {
+            return clip.getItemAt(0).uri
+        }
+        return null
+    }
+
+    private fun multipleStreamUris(intent: Intent): List<Uri> {
+        val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+        }?.filterNotNull().orEmpty()
+        if (list.isNotEmpty()) return list.distinct()
+
+        val clip = intent.clipData ?: return emptyList()
+        val fromClip = mutableListOf<Uri>()
+        for (i in 0 until clip.itemCount) {
+            clip.getItemAt(i).uri?.let { fromClip.add(it) }
+        }
+        return fromClip.distinct()
+    }
+
+    private fun sendSharedFiles(uris: List<Uri>) {
+        val prefs = getSharedPreferences("smart_mpc", MODE_PRIVATE)
+        val baseUrl = prefs.getString("baseUrl", "") ?: ""
+        val deviceId = prefs.getString("deviceId", "") ?: ""
+        val deviceToken = prefs.getString("deviceToken", "") ?: ""
+
+        if (baseUrl.isBlank() || deviceId.isBlank() || deviceToken.isBlank()) {
+            showToast("Pair HP dengan PC di Smart MPC terlebih dahulu")
+            return
+        }
+
+        showToast(
+            if (uris.size > 1) "Mengirim ${uris.size} file ke PC..." else "Mengirim file ke PC..."
+        )
+        FileTransferService.startUploadBatch(
+            context = applicationContext,
+            baseUrl = baseUrl,
+            deviceId = deviceId,
+            deviceToken = deviceToken,
+            uris = uris,
+        )
+    }
+
     private fun sendOrQueueSharedText(text: String) {
-        val appContext = applicationContext
         val prefs = getSharedPreferences("smart_mpc", MODE_PRIVATE)
         val baseUrl = prefs.getString("baseUrl", "") ?: ""
         val deviceId = prefs.getString("deviceId", "") ?: ""
@@ -54,9 +128,9 @@ class ShareReceiverActivity : Activity() {
                     val responseCode = connection.responseCode
                     if (responseCode in 200..299) {
                         sentLocally = true
-                        showToast("✓ Link berhasil dikirim ke PC")
+                        showToast("✓ Tautan/teks berhasil dikirim ke PC")
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     sentLocally = false
                 }
             }
@@ -68,7 +142,6 @@ class ShareReceiverActivity : Activity() {
     }
 
     private fun queueSharedText(text: String) {
-        // 1. Try pushing directly to Firestore queue
         val pushedToCloud = try {
             pushToFirestoreQueue(text)
         } catch (e: Exception) {
@@ -77,11 +150,10 @@ class ShareReceiverActivity : Activity() {
         }
 
         if (pushedToCloud) {
-            showToast("✓ Link berhasil dikirim ke PC")
+            showToast("✓ Tautan/teks berhasil dikirim ke PC")
             return
         }
 
-        // 2. Fallback to local SharedPreferences if cloud push fails (e.g. no internet)
         val prefs = getSharedPreferences("smart_mpc", MODE_PRIVATE)
         val currentQueue = prefs.getString("queued_links", "[]") ?: "[]"
         try {
@@ -90,8 +162,6 @@ class ShareReceiverActivity : Activity() {
             prefs.edit().putString("queued_links", array.toString()).apply()
 
             showToast("Link disimpan di antrean HP (offline)")
-
-            // Notify MainActivity if it's running
             ShareEventBus.notifyLinksQueued(array.length())
         } catch (e: Exception) {
             e.printStackTrace()

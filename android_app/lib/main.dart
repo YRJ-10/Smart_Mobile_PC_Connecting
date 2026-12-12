@@ -502,12 +502,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (call.method == 'nativeStatus') {
       _handleNativeStatus(
           call.arguments?.toString() ?? 'Native action finished');
+    } else if (call.method == 'transferProgress') {
+      final raw = call.arguments;
+      if (raw is Map) {
+        _handleTransferProgress(Map<String, dynamic>.from(raw));
+      }
     } else if (call.method == 'deepLink') {
       await _handleDeepLink(call.arguments?.toString());
     } else if (call.method == 'linksQueued') {
       await _flushQueuedLinks();
     }
     return null;
+  }
+
+  void _handleTransferProgress(Map<String, dynamic> event) {
+    if (!mounted) return;
+    final active = event['active'] == true;
+    final done = event['done'] == true;
+    final status = event['status']?.toString() ?? '';
+    final error = event['error']?.toString();
+    final progressRaw = event['progress'];
+    final progress = progressRaw is num
+        ? progressRaw.toDouble().clamp(0.0, 1.0)
+        : null;
+
+    setState(() {
+      _status = status.isNotEmpty ? status : _status;
+      _fileTransferStatus = status;
+      _fileTransferActive = active && !done;
+      if (error != null && error.isNotEmpty) {
+        _fileTransferProgress = null;
+      } else if (done) {
+        _fileTransferProgress = 1.0;
+      } else {
+        _fileTransferProgress = progress;
+      }
+    });
   }
 
   Future<void> _pushToCloudQueue({
@@ -1022,11 +1052,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         for (final change in snapshot.docChanges) {
           if (change.type == DocumentChangeType.added) {
             final data = change.doc.data();
+            final targetDeviceId = data?['targetDeviceId']?.toString().trim() ?? '';
+            if (targetDeviceId.isNotEmpty &&
+                _deviceId.isNotEmpty &&
+                targetDeviceId != _deviceId) {
+              continue;
+            }
+            final type = data?['type']?.toString() ?? 'link';
             final url = data?['url']?.toString();
-            if (url != null && url.isNotEmpty) {
-            change.doc.reference.delete().catchError((e) {
-              debugPrint('Error deleting phone queue doc: $e');
-            });
+            final text = data?['text']?.toString();
+            if (type == 'clipboard' && text != null && text.isNotEmpty) {
+              change.doc.reference.delete().catchError((e) {
+                debugPrint('Error deleting phone queue doc: $e');
+              });
+              _handleReceivedClipboardFromPc(text);
+            } else if (url != null && url.isNotEmpty) {
+              change.doc.reference.delete().catchError((e) {
+                debugPrint('Error deleting phone queue doc: $e');
+              });
               _handleReceivedLinkFromPc(url);
             }
           }
@@ -1180,6 +1223,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ).then((_) {
       _linkDialogShowing = false;
     });
+  }
+
+  void _handleReceivedClipboardFromPc(String text) {
+    if (!mounted) return;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    setState(() {
+      _clipboardController.text = text;
+      _status = 'Clipboard diterima dari PC';
+    });
+    final preview = text.trim().replaceAll('\n', ' ');
+    final clipped =
+        preview.length > 60 ? '${preview.substring(0, 60)}...' : preview;
+    _showSnack('Clipboard dari PC disalin: $clipped');
+  }
+
+  Future<void> _handleReceivedDirectFilesFromPc(
+      Map<String, dynamic> msg) async {
+    if (!_isTrusted) return;
+    final base = _normalizedBaseUrl();
+    if (base.isEmpty || _deviceId.isEmpty || _deviceToken.isEmpty) return;
+
+    final rawFiles = msg['files'];
+    if (rawFiles is! List || rawFiles.isEmpty) return;
+    final batchId = msg['batch_id']?.toString() ?? '';
+
+    try {
+      await _prefs.invokeMethod('downloadDirectBatch', {
+        'baseUrl': base,
+        'deviceId': _deviceId,
+        'deviceToken': _deviceToken,
+        'batchId': batchId,
+        'filesJson': jsonEncode(rawFiles),
+      });
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Gagal mulai unduh file dari PC: $e');
+      }
+    }
   }
 
   Future<void> _openUrlInBrowser(String url) async {
@@ -1636,11 +1717,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
 
       int sentCount = 0;
-      for (final file in files) {
+      final batchId =
+          'cam-${DateTime.now().millisecondsSinceEpoch}-${files.length}';
+      for (var i = 0; i < files.length; i++) {
         if (!_remoteConnected || !_isTrusted) break;
+        final file = files[i];
         final filename = file.uri.pathSegments.last;
         try {
-          await _uploadRawFile(file, filename, showNotice: false);
+          await _uploadRawFile(
+            file,
+            filename,
+            showNotice: false,
+            batchId: batchId,
+            batchIndex: i + 1,
+            batchTotal: files.length,
+          );
           await file.delete();
           sentCount++;
           await _refreshQueuedMediaCount();
@@ -1750,10 +1841,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _uploadRawFile(File file, String filename,
-      {bool showNotice = true}) async {
+  Future<void> _uploadRawFile(
+    File file,
+    String filename, {
+    bool showNotice = true,
+    String? batchId,
+    int batchIndex = 1,
+    int batchTotal = 1,
+  }) async {
     setState(() {
-      _fileTransferStatus = 'Mengirim ' + filename + ' ke PC...';
+      _fileTransferStatus = batchTotal > 1
+          ? 'Mengirim $batchIndex/$batchTotal: $filename...'
+          : 'Mengirim ' + filename + ' ke PC...';
       _fileTransferActive = true;
       _fileTransferProgress = null;
     });
@@ -1773,6 +1872,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       request.headers.set('X-Device-Id', _deviceId);
       request.headers.set('X-Device-Token', _deviceToken);
       request.headers.set('X-File-Size', size.toString());
+      if (batchId != null && batchId.isNotEmpty) {
+        request.headers.set('X-Batch-Id', batchId);
+        request.headers.set('X-Batch-Index', batchIndex.toString());
+        request.headers.set('X-Batch-Total', batchTotal.toString());
+      }
 
       await file.openRead().pipe(request);
       final response = await request.close();
@@ -1912,6 +2016,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }
               } else if (msg['type'] == 'RECEIVE_LINK' && msg['url'] != null) {
                 _handleReceivedLinkFromPc(msg['url'].toString());
+              } else if (msg['type'] == 'RECEIVE_CLIPBOARD' &&
+                  msg['text'] != null) {
+                _handleReceivedClipboardFromPc(msg['text'].toString());
+              } else if (msg['type'] == 'RECEIVE_FILES' &&
+                  msg['files'] is List) {
+                unawaited(_handleReceivedDirectFilesFromPc(msg));
               } else if (msg['type']?.toString().startsWith('CAM_') == true) {
                 _handleCameraSignal(msg);
               } else if (msg['ok'] == false) {

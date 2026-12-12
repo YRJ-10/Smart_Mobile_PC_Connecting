@@ -54,6 +54,9 @@ function defaultConfig() {
     outbox_dir: DEFAULT_OUTBOX_DIR,
     chrome_profile: "",
     chrome_user_data_dir: "",
+    selected_target_device_id: "",
+    quick_popup_shortcut: "CommandOrControl+Alt+Z",
+    auto_open_inbox: true,
     allowed_commands: defaultAllowedCommands()
   };
 }
@@ -100,6 +103,18 @@ function normalizeConfig(config) {
   }
   if (next.chrome_user_data_dir == null) {
     next.chrome_user_data_dir = "";
+    changed = true;
+  }
+  if (next.selected_target_device_id == null) {
+    next.selected_target_device_id = "";
+    changed = true;
+  }
+  if (!next.quick_popup_shortcut) {
+    next.quick_popup_shortcut = "CommandOrControl+Alt+Z";
+    changed = true;
+  }
+  if (next.auto_open_inbox == null) {
+    next.auto_open_inbox = true;
     changed = true;
   }
   const defaults = defaultAllowedCommands();

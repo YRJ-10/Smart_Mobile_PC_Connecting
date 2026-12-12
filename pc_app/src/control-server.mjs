@@ -45,6 +45,7 @@ export class ControlServer extends EventEmitter {
   #server = null;
   #worker = null;
   #clients = new Set();
+  #clientDevices = new Map();
 
   constructor({ config, requestLog }) {
     super();
@@ -84,6 +85,7 @@ export class ControlServer extends EventEmitter {
   stop() {
     for (const socket of this.#clients) socket.destroy();
     this.#clients.clear();
+    this.#clientDevices.clear();
     this.#stopWorker();
 
     if (!this.#server) return Promise.resolve(this.state());
@@ -135,10 +137,12 @@ export class ControlServer extends EventEmitter {
 
     socket.on("close", () => {
       this.#clients.delete(socket);
+      this.#clientDevices.delete(socket);
       this.emit("client_disconnected", socket);
     });
     socket.on("error", () => {
       this.#clients.delete(socket);
+      this.#clientDevices.delete(socket);
       this.emit("client_disconnected", socket);
     });
   }
@@ -162,6 +166,7 @@ export class ControlServer extends EventEmitter {
 
     trustedDevice.last_seen_at = new Date().toISOString();
     saveConfig(this.#config);
+    this.#clientDevices.set(socket, deviceId);
     this.#requestLog.add("control_client_connected", { device: trustedDevice.name ?? deviceId });
     this.#send(socket, { ok: true, event: "control_ready" });
     return true;
@@ -215,11 +220,30 @@ export class ControlServer extends EventEmitter {
     socket.write(`${JSON.stringify(payload)}\n`);
   }
 
+  connectedDeviceIds() {
+    return [...new Set(this.#clientDevices.values())];
+  }
+
   broadcast(payload) {
     const message = `${JSON.stringify(payload)}\n`;
     for (const socket of this.#clients) {
       socket.write(message);
     }
+  }
+
+  sendToDevice(targetDeviceId, payload) {
+    const target = String(targetDeviceId ?? "").trim();
+    const message = `${JSON.stringify(payload)}\n`;
+    let sent = 0;
+    for (const socket of this.#clients) {
+      const deviceId = this.#clientDevices.get(socket);
+      if (!deviceId) continue;
+      if (!target || target === "all" || deviceId === target) {
+        socket.write(message);
+        sent += 1;
+      }
+    }
+    return sent;
   }
 
   sendCameraSignal(payload) {
