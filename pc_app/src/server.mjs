@@ -237,10 +237,13 @@ export class SmartMpcServer {
   #server = null;
   #startedAt = null;
 
+  #clipboardProvider = null;
+
   constructor({
     config = loadOrCreateConfig(),
     requestLog = new RequestLog(),
     mediaWorker = null,
+    clipboardProvider = null,
     onUploadProgress = null,
     onLinksReceived = null,
     onUrlIntent = null,
@@ -250,6 +253,7 @@ export class SmartMpcServer {
     onLocalSendClipboard = null
   } = {}) {
     this.#config = config;
+    this.#clipboardProvider = clipboardProvider;
     this.onUploadProgress = onUploadProgress;
     this.onLinksReceived = onLinksReceived;
     this.onUrlIntent = onUrlIntent;
@@ -750,7 +754,9 @@ export class SmartMpcServer {
 
     if (req.method === "GET" && route === "/api/clipboard") {
       try {
-        const text = await getClipboard();
+        const text = this.#clipboardProvider?.readText
+          ? String(await this.#clipboardProvider.readText())
+          : await getClipboard();
         this.#requestLog.add("clipboard_requested", { bytes: Buffer.byteLength(text, "utf8") });
         sendJson(res, 200, { ok: true, text });
       } catch (error) {
@@ -1003,7 +1009,11 @@ export class SmartMpcServer {
 
     if (type === "clipboard") {
       const text = String(payload.text ?? "");
-      await setClipboard(text);
+      if (this.#clipboardProvider?.writeText) {
+        await this.#clipboardProvider.writeText(text);
+      } else {
+        await setClipboard(text);
+      }
       return { action: "clipboard", bytes: Buffer.byteLength(text, "utf8") };
     }
 

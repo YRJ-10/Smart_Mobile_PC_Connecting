@@ -25,6 +25,7 @@
       "assets/**/*",
       "renderer/**/*",
       "src/**/*",
+      "!src/media/*-probe.mjs",
       "package.json",
       "firebase-service-account.json"
     ],

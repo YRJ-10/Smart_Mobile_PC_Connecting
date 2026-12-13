@@ -1,10 +1,11 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, shell, Tray, screen } from "electron";
 import { exec, execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SmartMpcServer } from "../server.mjs";
 import { RUNTIME_DIR } from "../config.mjs";
+import { RequestLog } from "../request-log.mjs";
 import { MediaWorkerProcess } from "../media/media-worker-process.mjs";
 import { FirebaseSync } from "../firebase-sync.mjs";
 
@@ -22,8 +23,100 @@ let toastWindow = null;
 let toastTimeout = null;
 let camViewerWindow = null;
 let quickPopupWindow = null;
+let quickPopupIdleTimer = null;
+let statePushTimer = null;
+let outboxWatcher = null;
 let isPopupDialogOpen = false;
 let lastCameraOffer = null;
+const QUICK_POPUP_IDLE_MS = 120_000;
+const pendingLinksPath = join(RUNTIME_DIR, "pending-links.json");
+let pendingLinks = loadPendingLinks();
+
+function loadPendingLinks() {
+  try {
+    if (!existsSync(pendingLinksPath)) return [];
+    const parsed = JSON.parse(readFileSync(pendingLinksPath, "utf8"));
+    return Array.isArray(parsed) ? parsed.filter((u) => typeof u === "string" && u.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingLinks() {
+  try {
+    if (!pendingLinks.length) {
+      if (existsSync(pendingLinksPath)) unlinkSync(pendingLinksPath);
+      return;
+    }
+    mkdirSync(RUNTIME_DIR, { recursive: true });
+    writeFileSync(pendingLinksPath, JSON.stringify(pendingLinks), "utf8");
+  } catch {
+    // Ignore persistence errors for pending links.
+  }
+}
+
+function scheduleStatePush() {
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+  if (statePushTimer) return;
+  statePushTimer = setTimeout(() => {
+    statePushTimer = null;
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    try {
+      mainWindow.webContents.send("server:stateChanged", server.state());
+    } catch {
+      // Ignore transient renderer errors while closing.
+    }
+  }, 150);
+}
+
+function startOutboxWatcher() {
+  stopOutboxWatcher();
+  try {
+    const outboxDir = server.config.outbox_dir;
+    if (!outboxDir || !existsSync(outboxDir)) return;
+    outboxWatcher = watch(outboxDir, { persistent: false }, () => {
+      scheduleStatePush();
+    });
+    outboxWatcher.on("error", () => {
+      stopOutboxWatcher();
+    });
+  } catch {
+    outboxWatcher = null;
+  }
+}
+
+function stopOutboxWatcher() {
+  if (!outboxWatcher) return;
+  try {
+    outboxWatcher.close();
+  } catch {
+    // Ignore watcher close errors.
+  }
+  outboxWatcher = null;
+}
+
+function cancelQuickPopupIdleCleanup() {
+  if (quickPopupIdleTimer) {
+    clearTimeout(quickPopupIdleTimer);
+    quickPopupIdleTimer = null;
+  }
+}
+
+function scheduleQuickPopupIdleCleanup() {
+  cancelQuickPopupIdleCleanup();
+  quickPopupIdleTimer = setTimeout(() => {
+    quickPopupIdleTimer = null;
+    if (
+      quickPopupWindow &&
+      !quickPopupWindow.isDestroyed() &&
+      !quickPopupWindow.isVisible() &&
+      !isPopupDialogOpen
+    ) {
+      quickPopupWindow.close();
+      quickPopupWindow = null;
+    }
+  }, QUICK_POPUP_IDLE_MS);
+}
 
 function createProgressWindow() {
   if (progressWindow && !progressWindow.isDestroyed()) return progressWindow;
@@ -334,9 +427,18 @@ async function dispatchTextOrLinkToPhone({ text, mode = "clipboard", targetDevic
 }
 
 function handleLinksReceived(links) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send("links", links);
+  const valid = Array.isArray(links)
+    ? links.map((item) => String(item ?? "").trim()).filter(Boolean)
+    : [];
+  if (!valid.length) return;
+
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send("links", valid);
+    return;
   }
+
+  pendingLinks.push(...valid);
+  savePendingLinks();
 }
 
 function launchChromeDefault(url) {
@@ -352,7 +454,12 @@ function launchChromeDefault(url) {
 }
 
 const server = new SmartMpcServer({
+  requestLog: new RequestLog({ onChange: scheduleStatePush }),
   mediaWorker,
+  clipboardProvider: {
+    readText: () => clipboard.readText(),
+    writeText: (text) => clipboard.writeText(String(text ?? ""))
+  },
   onUploadProgress: handleUploadProgress,
   onLinksReceived: handleLinksReceived,
   onDirectSendDispatched: (result) => {
@@ -502,7 +609,11 @@ function ensureQuickPopupWindow() {
   });
 
   quickPopupWindow.loadFile(join(rendererRoot, "quick-popup.html"));
+  quickPopupWindow.on("hide", () => {
+    scheduleQuickPopupIdleCleanup();
+  });
   quickPopupWindow.on("closed", () => {
+    cancelQuickPopupIdleCleanup();
     quickPopupWindow = null;
   });
 
@@ -510,6 +621,7 @@ function ensureQuickPopupWindow() {
 }
 
 function toggleQuickPopupWindow() {
+  cancelQuickPopupIdleCleanup();
   const win = ensureQuickPopupWindow();
   if (win.isVisible()) {
     win.hide();
@@ -814,12 +926,16 @@ function createWindow({ showOnReady = false } = {}) {
   mainWindow.once("ready-to-show", () => {
     if (showOnReady) showMainWindow();
   });
-  mainWindow.on("close", (event) => {
-    if (isQuitting) return;
-    event.preventDefault();
-    mainWindow?.hide();
+  mainWindow.on("show", () => {
+    startOutboxWatcher();
+    scheduleStatePush();
   });
   mainWindow.on("closed", () => {
+    stopOutboxWatcher();
+    if (statePushTimer) {
+      clearTimeout(statePushTimer);
+      statePushTimer = null;
+    }
     mainWindow = null;
   });
 }
@@ -935,10 +1051,8 @@ app.whenReady().then(async () => {
     console.warn("[DirectSendScript] Failed to prepare script:", err.message);
   }
   await startServerSafely();
-  firebaseSync.start(10000);
+  firebaseSync.start();
   createTray();
-  createWindow({ showOnReady: false });
-  ensureQuickPopupWindow();
 
   const shortcut = server.config.quick_popup_shortcut || "CommandOrControl+Alt+Z";
   try {
@@ -955,11 +1069,22 @@ app.whenReady().then(async () => {
   });
 });
 
+app.on("window-all-closed", (event) => {
+  if (!isQuitting) {
+    event.preventDefault();
+  }
+});
+
 app.on("will-quit", () => {
+  cancelQuickPopupIdleCleanup();
+  stopOutboxWatcher();
   globalShortcut.unregisterAll();
 });
 
 app.on("before-quit", async (event) => {
+  isQuitting = true;
+  cancelQuickPopupIdleCleanup();
+  stopOutboxWatcher();
   firebaseSync.stop();
   if (!server.running) return;
   event.preventDefault();
@@ -971,16 +1096,37 @@ ipcMain.handle("server:getState", () => server.state());
 ipcMain.handle("server:start", async () => {
   const state = await server.start();
   updateTrayMenu();
+  scheduleStatePush();
   return state;
 });
 ipcMain.handle("server:stop", async () => {
   const state = await server.stop();
   updateTrayMenu();
+  scheduleStatePush();
   return state;
 });
-ipcMain.handle("server:revokeDevice", (_event, deviceId) => server.revokeDevice(deviceId));
-ipcMain.handle("server:setTargetDevice", (_event, deviceId) => server.setTargetDevice(deviceId));
-ipcMain.handle("server:setAutoOpenInbox", (_event, enabled) => server.setAutoOpenInbox(enabled));
+ipcMain.handle("server:revokeDevice", (_event, deviceId) => {
+  const result = server.revokeDevice(deviceId);
+  scheduleStatePush();
+  return result;
+});
+ipcMain.handle("server:setTargetDevice", (_event, deviceId) => {
+  const result = server.setTargetDevice(deviceId);
+  scheduleStatePush();
+  return result;
+});
+ipcMain.handle("server:setAutoOpenInbox", (_event, enabled) => {
+  const result = server.setAutoOpenInbox(enabled);
+  scheduleStatePush();
+  return result;
+});
+ipcMain.handle("ui:consumePendingLinks", () => {
+  if (!pendingLinks.length) return [];
+  const items = [...pendingLinks];
+  pendingLinks = [];
+  savePendingLinks();
+  return items;
+});
 ipcMain.handle("app:getStartupSettings", () => startupSettings());
 ipcMain.handle("app:setStartupEnabled", (_event, enabled) => setStartupEnabled(enabled));
 ipcMain.handle("app:installContextMenu", () => installWindowsContextMenu());
@@ -1041,7 +1187,9 @@ ipcMain.handle("ui:addFilesToOutbox", async () => {
     properties: ["openFile", "multiSelections"]
   });
   if (selection.canceled) return { state: server.state(), copied: [] };
-  return server.addFilesToOutbox(selection.filePaths);
+  const result = server.addFilesToOutbox(selection.filePaths);
+  scheduleStatePush();
+  return result;
 });
 
 ipcMain.handle("server:sendLinkToPhone", async (_event, payload) => {

@@ -36,7 +36,6 @@ const openCamViewerButton = document.querySelector("#openCamViewerButton");
 
 let currentState = null;
 let startupSettings = null;
-let refreshTimer = null;
 
 function setText(element, value) {
   element.textContent = value == null || value === "" ? "-" : String(value);
@@ -659,14 +658,39 @@ if (sendLinkButton && sendLinkInput) {
   });
 }
 
-loadLinks();
+async function initLinks() {
+  loadLinks();
+  if (typeof api.consumePendingLinks === "function") {
+    try {
+      const pending = await api.consumePendingLinks();
+      if (Array.isArray(pending) && pending.length) {
+        for (const link of pending) {
+          if (typeof link === "string" && link.trim()) {
+            savedLinks.push(normalizeLinkItem(link.trim()));
+          }
+        }
+        saveLinks();
+        renderLinks();
+      }
+    } catch {
+      // Ignore pending links fetch errors.
+    }
+  }
+}
+
+initLinks();
 refresh();
-refreshTimer = setInterval(() => {
-  if (!document.hidden) refresh();
-}, 2500);
+const unsubscribeState = typeof api.onStateChanged === "function"
+  ? api.onStateChanged((state) => {
+      if (!document.hidden && state) render(state);
+    })
+  : null;
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
 });
+window.addEventListener("focus", () => {
+  refresh();
+});
 window.addEventListener("beforeunload", () => {
-  if (refreshTimer) clearInterval(refreshTimer);
+  if (unsubscribeState) unsubscribeState();
 });

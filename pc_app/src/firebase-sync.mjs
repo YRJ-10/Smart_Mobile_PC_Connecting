@@ -12,7 +12,6 @@ export class FirebaseSync {
     this.serviceAccount = null;
     this.db = null;
     this.unsubscribe = null;
-    this.timer = null;
 
     this.initServiceAccount();
   }
@@ -50,20 +49,6 @@ export class FirebaseSync {
     } catch (err) {
       console.error("[FirebaseSync] Failed to parse firebase-service-account.json:", err.message);
     }
-  }
-
-  parseDocument(doc) {
-    const id = doc.name ? doc.name.split("/").pop() : (doc.id || "");
-    const fields = doc.fields || {};
-    const data = { _id: id, _name: doc.name || "" };
-    for (const [key, val] of Object.entries(fields)) {
-      if ("stringValue" in val) data[key] = val.stringValue;
-      else if ("booleanValue" in val) data[key] = val.booleanValue;
-      else if ("integerValue" in val) data[key] = Number(val.integerValue);
-      else if ("doubleValue" in val) data[key] = Number(val.doubleValue);
-      else if ("timestampValue" in val) data[key] = val.timestampValue;
-    }
-    return data;
   }
 
   start() {

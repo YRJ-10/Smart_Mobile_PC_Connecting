@@ -2,6 +2,12 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("smartMpc", {
   getState: () => ipcRenderer.invoke("server:getState"),
+  onStateChanged: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on("server:stateChanged", handler);
+    return () => ipcRenderer.removeListener("server:stateChanged", handler);
+  },
+  consumePendingLinks: () => ipcRenderer.invoke("ui:consumePendingLinks"),
   startServer: () => ipcRenderer.invoke("server:start"),
   stopServer: () => ipcRenderer.invoke("server:stop"),
   revokeDevice: (deviceId) => ipcRenderer.invoke("server:revokeDevice", deviceId),

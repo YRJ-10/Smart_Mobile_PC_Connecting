@@ -11,37 +11,11 @@ test("FirebaseSync handles missing service account gracefully", () => {
   });
 
   assert.equal(sync.serviceAccount, null);
-  assert.equal(sync.timer, null);
+  assert.equal(sync.unsubscribe, null);
   // calling start should not throw
   sync.start();
-  assert.equal(sync.timer, null);
+  assert.equal(sync.unsubscribe, null);
   sync.stop();
-});
-
-test("FirebaseSync parses Firestore document fields accurately", () => {
-  const sync = new FirebaseSync({
-    appRoot: "non_existent_folder",
-    onLinks: () => {},
-    onClipboard: () => {},
-    onMemo: () => {}
-  });
-
-  const rawDoc = {
-    name: "projects/test/databases/(default)/documents/smart_mpc_queue/doc123",
-    fields: {
-      type: { stringValue: "link" },
-      content: { stringValue: "https://example.com" },
-      autoLaunch: { booleanValue: true },
-      createdAt: { integerValue: "1730000000000" }
-    }
-  };
-
-  const parsed = sync.parseDocument(rawDoc);
-  assert.equal(parsed._id, "doc123");
-  assert.equal(parsed.type, "link");
-  assert.equal(parsed.content, "https://example.com");
-  assert.equal(parsed.autoLaunch, true);
-  assert.equal(parsed.createdAt, 1730000000000);
 });
 
 test("FirebaseSync routes processItem to appropriate callbacks", async () => {
