@@ -91,10 +91,11 @@ class SmartMpcApp extends StatelessWidget {
           ),
         ),
         inputDecorationTheme: InputDecorationTheme(
+          isDense: true,
           filled: true,
           fillColor: _fieldFill,
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(7),
             borderSide: const BorderSide(color: _panelBorder),
@@ -110,12 +111,30 @@ class SmartMpcApp extends StatelessWidget {
         ),
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            textStyle: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
           ),
         ),
         outlinedButtonTheme: OutlinedButtonThemeData(
           style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            textStyle: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
             side: const BorderSide(color: _panelBorder),
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
@@ -124,6 +143,15 @@ class SmartMpcApp extends StatelessWidget {
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
             elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            textStyle: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
           ),
@@ -901,7 +929,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return values.map(InternetAddress.new).toList();
   }
 
-  Future<void> _run(String pending, Future<String> Function() task) async {
+  Future<void> _run(
+    String pending,
+    Future<String> Function() task, {
+    bool showNotice = false,
+  }) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -912,10 +944,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final message = await task();
       if (mounted) {
         setState(() => _status = message);
+        if (showNotice) {
+          _showActionNotice(message);
+        }
       }
     } catch (error) {
       if (mounted) {
         setState(() => _status = 'Error: $error');
+        if (showNotice) {
+          _showActionNotice('Gagal: $error', isError: true);
+        }
       }
     } finally {
       if (mounted) {
@@ -926,7 +964,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _sendUrl() async {
     final url = _urlController.text.trim();
-    if (url.isEmpty) return;
+    if (url.isEmpty) {
+      _showActionNotice('URL masih kosong', isError: true);
+      return;
+    }
 
     if (_remoteConnected && _isTrusted) {
       await _run('Opening URL on PC', () async {
@@ -936,7 +977,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           'payload': {'url': url, 'autoLaunch': _autoLaunchChrome},
         });
         return 'URL sent to PC';
-      });
+      }, showNotice: true);
     } else {
       await _run('Sending URL to Cloud Queue', () async {
         await _pushToCloudQueue(
@@ -945,7 +986,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           autoLaunch: _autoLaunchChrome,
         );
         return 'URL dikirim ke Cloud (akan diproses saat PC online)';
-      });
+      }, showNotice: true);
     }
   }
 
@@ -962,17 +1003,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _readPhoneClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text ?? '';
     setState(() {
-      _clipboardController.text = data?.text ?? '';
-      _status = _clipboardController.text.isEmpty
+      _clipboardController.text = text;
+      _status = text.isEmpty
           ? 'Phone clipboard is empty'
           : 'Phone clipboard loaded';
     });
+    _showActionNotice(
+      text.isEmpty ? 'Clipboard HP kosong' : 'Clipboard HP disalin ke kolom',
+      isError: text.isEmpty,
+    );
   }
 
   Future<void> _sendClipboard() async {
     final text = _clipboardController.text;
-    if (text.isEmpty) return;
+    if (text.isEmpty) {
+      _showActionNotice('Teks clipboard masih kosong', isError: true);
+      return;
+    }
 
     if (_remoteConnected && _isTrusted) {
       await _run('Sending clipboard to PC', () async {
@@ -982,7 +1031,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           'payload': {'text': text},
         });
         return 'Clipboard sent to PC';
-      });
+      }, showNotice: true);
     } else {
       await _run('Sending clipboard to Cloud Queue', () async {
         await _pushToCloudQueue(
@@ -990,7 +1039,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           content: text,
         );
         return 'Clipboard dikirim ke Cloud (akan disinkron saat PC online)';
-      });
+      }, showNotice: true);
     }
   }
 
@@ -1004,43 +1053,94 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         content: memo,
       );
       if (mounted) {
-        _memoController.clear(); _showMemoSuccessNotice();
+        _memoController.clear();
       }
-      return 'Memo prioritas dikirim! Akan muncul di tengah layar monitor saat PC aktif.';
-    });
+      return 'Memo berhasil dikirim ke PC!';
+    }, showNotice: true);
   }
 
-
-  void _showMemoSuccessNotice() {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: _panelColor,
-        duration: const Duration(seconds: 3),
-        margin: const EdgeInsets.all(14),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: _successSoft, width: 1.2),
-        ),
-        content: Row(
-          children: const [
-            Icon(Icons.check_circle_rounded, color: _successSoft, size: 22),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                '✓ Memo berhasil dikirim ke PC!',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-              ),
+  Future<void> _openMemoDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: _panelColor,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: const BorderSide(color: _panelBorder),
+          ),
+          title: const Text(
+            'Memo Prioritas',
+            style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          content: TextField(
+            controller: _memoController,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            decoration: const InputDecoration(
+              hintText: 'Tulis pesan yang akan muncul di monitor...',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (_memoController.text.trim().isEmpty) {
+                  _showActionNotice('Memo masih kosong', isError: true);
+                  return;
+                }
+                Navigator.of(dialogContext).pop();
+                unawaited(_sendMemo());
+              },
+              child: const Text('Kirim'),
             ),
           ],
-        ),
-      ),
+        );
+      },
     );
+  }
+
+  void _showActionNotice(String message, {bool isError = false}) {
+    if (!mounted) return;
+    final accent = isError ? _dangerSoft : _successSoft;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: _panelColor,
+          duration: const Duration(seconds: 2),
+          margin: const EdgeInsets.all(14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: accent, width: 1.2),
+          ),
+          content: Row(
+            children: [
+              Icon(
+                isError ? Icons.error_outline_rounded : Icons.check_circle_rounded,
+                color: accent,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  message,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
   }
 
   void _listenToPhoneQueue() {
@@ -1477,8 +1577,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         Row(
           children: [
             Container(
-              width: 10,
-              height: 10,
+              width: 9,
+              height: 9,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: _isCamStreaming ? _accentSoft : _mutedText,
@@ -1489,22 +1589,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Text(
                 _isCamStreaming
                     ? 'Streaming Aktif ($_camResolution - ${_camFacingFront ? "Depan" : "Belakang"})'
-                    : (_isCamInitializing ? 'Menyiapkan kamera...' : 'Kamera Nonaktif'),
+                    : (_isCamInitializing ? 'Menyiapkan...' : 'Nonaktif'),
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                   color: _isCamStreaming ? _accentSoft : _mutedText,
                 ),
+                overflow: TextOverflow.ellipsis,
               ),
+            ),
+            ChoiceChip(
+              label: const Text('720p', style: TextStyle(fontSize: 11.5)),
+              selected: _camResolution == '720p',
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              onSelected: (selected) {
+                if (selected) unawaited(_setCameraResolution('720p'));
+              },
+            ),
+            const SizedBox(width: 6),
+            ChoiceChip(
+              label: const Text('1080p', style: TextStyle(fontSize: 11.5)),
+              selected: _camResolution == '1080p',
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              onSelected: (selected) {
+                if (selected) unawaited(_setCameraResolution('1080p'));
+              },
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         if (_isCamStreaming) ...[
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: Container(
-              height: 180,
+              height: 170,
               width: double.infinity,
               color: Colors.black,
               child: Stack(
@@ -1537,78 +1659,64 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
         ],
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            FilledButton.icon(
-              onPressed: _isCamInitializing
-                  ? null
-                  : () {
-                      if (_isCamStreaming) {
-                        unawaited(_stopCameraStreaming());
-                      } else {
-                        unawaited(_startCameraStreaming());
-                      }
-                    },
-              style: _isCamStreaming
-                  ? FilledButton.styleFrom(
-                      backgroundColor: Colors.redAccent.withValues(alpha: 0.85),
-                    )
-                  : null,
-              icon: Icon(_isCamStreaming
-                  ? Icons.stop_rounded
-                  : Icons.videocam_rounded),
-              label: Text(_isCamStreaming
-                  ? 'Hentikan Streaming'
-                  : 'Mulai Live Cam'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _isCamInitializing ? null : () => unawaited(_switchCameraFacing()),
-              icon: const Icon(Icons.flip_camera_android_rounded),
-              label: Text(_camFacingFront ? 'Lensa: Depan' : 'Lensa: Belakang'),
-            ),
-            if (_isCamStreaming)
-              FilledButton.tonalIcon(
-                onPressed: () => setState(() => _isCctvScreenDimmed = true),
-                icon: const Icon(Icons.bedtime_rounded),
-                label: const Text('Mode Layar Gelap (CCTV)'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
         Row(
           children: [
-            const Text(
-              'Resolusi:',
-              style: TextStyle(fontSize: 13, color: _mutedText),
-            ),
-            const SizedBox(width: 12),
-            ChoiceChip(
-              label: const Text('720p HD'),
-              selected: _camResolution == '720p',
-              onSelected: (selected) {
-                if (selected) unawaited(_setCameraResolution('720p'));
-              },
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _isCamInitializing
+                    ? null
+                    : () {
+                        if (_isCamStreaming) {
+                          unawaited(_stopCameraStreaming());
+                        } else {
+                          unawaited(_startCameraStreaming());
+                        }
+                      },
+                style: _isCamStreaming
+                    ? FilledButton.styleFrom(
+                        backgroundColor: Colors.redAccent.withValues(alpha: 0.85),
+                      )
+                    : null,
+                icon: Icon(_isCamStreaming
+                    ? Icons.stop_rounded
+                    : Icons.videocam_rounded),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_isCamStreaming ? 'Hentikan' : 'Mulai Live'),
+                ),
+              ),
             ),
             const SizedBox(width: 8),
-            ChoiceChip(
-              label: const Text('1080p FHD'),
-              selected: _camResolution == '1080p',
-              onSelected: (selected) {
-                if (selected) unawaited(_setCameraResolution('1080p'));
-              },
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _isCamInitializing ? null : () => unawaited(_switchCameraFacing()),
+                icon: const Icon(Icons.flip_camera_android_rounded),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_camFacingFront ? 'Depan' : 'Belakang'),
+                ),
+              ),
             ),
           ],
         ),
-        
-        const SizedBox(height: 6),
-        const Text(
-          'Mode layar gelap menghemat baterai saat CCTV berjalan. Ketuk 2x untuk membuka.',
-          style: TextStyle(fontSize: 11, color: _mutedText),
-        ),
+        if (_isCamStreaming) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              onPressed: () => setState(() => _isCctvScreenDimmed = true),
+              icon: const Icon(Icons.bedtime_rounded),
+              label: const Text('Mode Layar Gelap (CCTV)'),
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Mode layar gelap menghemat baterai saat CCTV berjalan. Ketuk 2x untuk membuka.',
+            style: TextStyle(fontSize: 11, color: _mutedText),
+          ),
+        ],
       ],
     );
   }
@@ -1663,7 +1771,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return text.isEmpty
           ? 'PC clipboard is empty'
           : 'PC clipboard copied to phone';
-    });
+    }, showNotice: true);
   }
 
   Future<void> _sendCommand(String commandId) async {
@@ -1674,7 +1782,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         'payload': {'command_id': commandId},
       });
       return 'Command sent: $commandId';
-    });
+    }, showNotice: true);
   }
 
   Future<Directory> _getCameraQueueDir() async {
@@ -3224,14 +3332,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildConnectPage() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       children: [
         _HeroPanel(
           trusted: _isTrusted,
           pcName: _pcName,
           status: _status,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'PC Server',
           child: Column(
@@ -3246,7 +3354,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 keyboardType: TextInputType.url,
                 onSubmitted: (_) => _saveConfig(showStatus: true),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               TextField(
                 controller: _pairingTokenController,
                 decoration: const InputDecoration(
@@ -3256,33 +3364,48 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 obscureText: true,
                 onSubmitted: (_) => _saveConfig(showStatus: true),
               ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
+              const SizedBox(height: 10),
+              Row(
                 children: [
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _discoverPcs,
-                    icon: const Icon(Icons.radar_rounded),
-                    label: const Text('Find PC'),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _busy ? null : _discoverPcs,
+                      icon: const Icon(Icons.radar_rounded),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Find PC'),
+                      ),
+                    ),
                   ),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _pairWithPc,
-                    icon: const Icon(Icons.verified_user_rounded),
-                    label: const Text('Trust Phone'),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _busy ? null : _pairWithPc,
+                      icon: const Icon(Icons.verified_user_rounded),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Trust Phone'),
+                      ),
+                    ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed:
-                        _busy ? null : () => _saveConfig(showStatus: true),
-                    icon: const Icon(Icons.save_rounded),
-                    label: const Text('Save'),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed:
+                          _busy ? null : () => _saveConfig(showStatus: true),
+                      icon: const Icon(Icons.save_rounded),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Save'),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'Device',
           child: Column(
@@ -3335,78 +3458,123 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildActionsPage() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       children: [
+        Material(
+          color: _panelColor,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(7),
+            side: const BorderSide(color: _panelBorder, width: 1.2),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            onTap: _busy ? null : _openMemoDialog,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Memo Prioritas',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: _mutedText),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'Tap Action',
-          child: Column(
+          child: Row(
             children: [
-              DropdownButtonFormField<String>(
-                initialValue: _quickAction,
-                decoration: const InputDecoration(
-                  labelText: 'Quick Action',
-                  prefixIcon: Icon(Icons.nfc_rounded),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _quickAction,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Quick Action',
+                    prefixIcon: Icon(Icons.nfc_rounded, size: 18),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'send_file', child: Text('Send file')),
+                    DropdownMenuItem(
+                        value: 'send_phone_clipboard',
+                        child: Text('Send phone clipboard')),
+                    DropdownMenuItem(
+                        value: 'pull_clipboard',
+                        child: Text('Pull PC clipboard')),
+                    DropdownMenuItem(
+                        value: 'request_files', child: Text('Request PC files')),
+                    DropdownMenuItem(
+                        value: 'open_chrome', child: Text('Open Chrome')),
+                    DropdownMenuItem(value: 'lock_pc', child: Text('Lock PC')),
+                    DropdownMenuItem(value: 'sleep_pc', child: Text('Sleep PC')),
+                    DropdownMenuItem(
+                        value: 'flush_media',
+                        child: Text('Flush Antrean Foto/Media')),
+                  ],
+                  onChanged: _busy ? null : _setQuickAction,
                 ),
-                items: const [
-                  DropdownMenuItem(
-                      value: 'send_file', child: Text('Send file')),
-                  DropdownMenuItem(
-                      value: 'send_phone_clipboard',
-                      child: Text('Send phone clipboard')),
-                  DropdownMenuItem(
-                      value: 'pull_clipboard',
-                      child: Text('Pull PC clipboard')),
-                  DropdownMenuItem(
-                      value: 'request_files', child: Text('Request PC files')),
-                  DropdownMenuItem(
-                      value: 'open_chrome', child: Text('Open Chrome')),
-                  DropdownMenuItem(value: 'lock_pc', child: Text('Lock PC')),
-                  DropdownMenuItem(value: 'sleep_pc', child: Text('Sleep PC')),
-                  DropdownMenuItem(
-                      value: 'flush_media',
-                      child: Text('Flush Antrean Foto/Media')),
-                ],
-                onChanged: _busy ? null : _setQuickAction,
               ),
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _runTapAction,
-                  icon: const Icon(Icons.touch_app_rounded),
-                  label: const Text('Run Tap Action'),
-                ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: _busy ? null : _runTapAction,
+                icon: const Icon(Icons.touch_app_rounded),
+                label: const Text('Run'),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'Files',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
+              Row(
                 children: [
-                  FilledButton.icon(
-                    onPressed:
-                        _busy || !_isTrusted ? null : _pickAndUploadFiles,
-                    icon: const Icon(Icons.upload_file_rounded),
-                    label: const Text('Send File'),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed:
+                          _busy || !_isTrusted ? null : _pickAndUploadFiles,
+                      icon: const Icon(Icons.upload_file_rounded),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Send File'),
+                      ),
+                    ),
                   ),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _openCameraCapture,
-                    icon: const Icon(Icons.camera_alt_rounded),
-                    label: Text(_queuedMediaCount > 0
-                        ? 'Camera (' + _queuedMediaCount.toString() + ')'
-                        : 'Camera'),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _busy ? null : _openCameraCapture,
+                      icon: const Icon(Icons.camera_alt_rounded),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(_queuedMediaCount > 0
+                            ? 'Camera (${_queuedMediaCount})'
+                            : 'Camera'),
+                      ),
+                    ),
                   ),
-                  FilledButton.icon(
-                    onPressed: _busy || !_isTrusted ? null : _loadRequestFiles,
-                    icon: const Icon(Icons.folder_copy_rounded),
-                    label: const Text('Request Files'),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _busy || !_isTrusted ? null : _loadRequestFiles,
+                      icon: const Icon(Icons.folder_copy_rounded),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Request'),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -3461,21 +3629,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
               ],
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               if (_fileTransferStatus.isNotEmpty) ...[
                 _FileTransferIndicator(
                   status: _fileTransferStatus,
                   progress: _fileTransferProgress,
                   active: _fileTransferActive,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
               ],
               if (_requestFiles.isEmpty)
                 const Text('No PC files loaded',
-                    style: TextStyle(color: _mutedText))
+                    style: TextStyle(color: _mutedText, fontSize: 12.5))
               else
                 for (final file in _requestFiles)
                   ListTile(
+                    dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.insert_drive_file_rounded),
                     title: Text(file.name),
@@ -3490,12 +3659,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'Kamera HP & CCTV',
           child: _buildCameraStreamingCardContent(),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'Clipboard',
           child: Column(
@@ -3504,36 +3673,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 controller: _clipboardController,
                 decoration: const InputDecoration(
                   labelText: 'Clipboard Text',
-                  prefixIcon: Icon(Icons.content_paste_rounded),
+                  prefixIcon: Icon(Icons.content_paste_rounded, size: 18),
                 ),
-                minLines: 2,
-                maxLines: 5,
+                minLines: 1,
+                maxLines: 4,
               ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _busy ? null : _readPhoneClipboard,
-                  icon: const Icon(Icons.phone_android_rounded),
-                  label: const Text('Read Phone'),
-                ),
-              ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Row(
                 children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _readPhoneClipboard,
+                      icon: const Icon(Icons.phone_android_rounded),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Read'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.icon(
                       onPressed: _busy ? null : _sendClipboard,
                       icon: const Icon(Icons.send_rounded),
-                      label: const Text('Send'),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Send'),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.icon(
                       onPressed: _busy || !_isTrusted ? null : _pullPcClipboard,
                       icon: const Icon(Icons.download_rounded),
-                      label: const Text('Pull'),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Pull'),
+                      ),
                     ),
                   ),
                 ],
@@ -3541,50 +3718,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'URL',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: _urlController,
-                decoration: const InputDecoration(
-                  labelText: 'URL',
-                  prefixIcon: Icon(Icons.public_rounded),
-                ),
-                keyboardType: TextInputType.url,
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _urlController,
+                      decoration: const InputDecoration(
+                        labelText: 'URL',
+                        prefixIcon: Icon(Icons.public_rounded, size: 18),
+                      ),
+                      keyboardType: TextInputType.url,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _sendUrl,
+                    icon: const Icon(Icons.open_in_browser_rounded),
+                    label: const Text('Kirim'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Expanded(
                     child: Text(
                       'Buka otomatis di Chrome PC (Profil Default)',
-                      style: TextStyle(fontSize: 13, color: _mutedText),
+                      style: TextStyle(fontSize: 12, color: _mutedText),
                     ),
                   ),
                   Switch(
                     value: _autoLaunchChrome,
                     activeThumbColor: _accentSoft,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     onChanged: (val) => setState(() => _autoLaunchChrome = val),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _sendUrl,
-                  icon: const Icon(Icons.open_in_browser_rounded),
-                  label: const Text('Kirim ke PC'),
-                ),
-              ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'Tautan dari PC' + (_incomingLinks.any((l) => !l.opened) ? ' (${_incomingLinks.where((l) => !l.opened).length} Baru)' : ''),
           child: Column(
@@ -3725,40 +3906,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        _SectionCard(
-          title: 'Memo Prioritas (Pop-up Layar PC)',
-          child: Column(
-            children: [
-              TextField(
-                controller: _memoController,
-                decoration: const InputDecoration(
-                  labelText: 'Catatan / Pengingat untuk PC',
-                  hintText: 'Tulis pesan yang akan muncul di monitor...',
-                  prefixIcon: Icon(Icons.push_pin_rounded),
-                  alignLabelWithHint: true,
-                ),
-                minLines: 2,
-                maxLines: 4,
-              ),
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _sendMemo,
-                  icon: const Icon(Icons.send_rounded),
-                  label: const Text('Kirim Memo ke Monitor'),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'PC Commands',
           child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               _CommandButton(
                   label: 'Inbox',
@@ -3793,49 +3946,76 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _SectionCard(
           title: 'Monitor Profiles',
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
+          child: Column(
             children: [
-              _CommandButton(
-                  label: 'Utama',
-                  icon: Icons.looks_one_rounded,
-                  onTap: () => _sendCommand('monitor_profile_1'),
-                  busy: _busy,
-                  trusted: _isTrusted),
-              _CommandButton(
-                  label: 'Utama + Vertikal',
-                  icon: Icons.looks_two_rounded,
-                  onTap: () => _sendCommand('monitor_profile_2'),
-                  busy: _busy,
-                  trusted: _isTrusted),
-              _CommandButton(
-                  label: 'Utama + Landscape',
-                  icon: Icons.looks_3_rounded,
-                  onTap: () => _sendCommand('monitor_profile_3'),
-                  busy: _busy,
-                  trusted: _isTrusted),
-              _CommandButton(
-                  label: 'Semua',
-                  icon: Icons.looks_4_rounded,
-                  onTap: () => _sendCommand('monitor_profile_4'),
-                  busy: _busy,
-                  trusted: _isTrusted),
-              _CommandButton(
-                  label: 'Hanya Vertikal',
-                  icon: Icons.looks_5_rounded,
-                  onTap: () => _sendCommand('monitor_profile_5'),
-                  busy: _busy,
-                  trusted: _isTrusted),
-              _CommandButton(
-                  label: 'Hanya Landscape',
-                  icon: Icons.looks_6_rounded,
-                  onTap: () => _sendCommand('monitor_profile_6'),
-                  busy: _busy,
-                  trusted: _isTrusted),
+              Row(
+                children: [
+                  Expanded(
+                    child: _CommandButton(
+                        label: 'Utama',
+                        icon: Icons.looks_one_rounded,
+                        onTap: () => _sendCommand('monitor_profile_1'),
+                        busy: _busy,
+                        trusted: _isTrusted),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _CommandButton(
+                        label: 'Utama + Vertikal',
+                        icon: Icons.looks_two_rounded,
+                        onTap: () => _sendCommand('monitor_profile_2'),
+                        busy: _busy,
+                        trusted: _isTrusted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _CommandButton(
+                        label: 'Utama + Landscape',
+                        icon: Icons.looks_3_rounded,
+                        onTap: () => _sendCommand('monitor_profile_3'),
+                        busy: _busy,
+                        trusted: _isTrusted),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _CommandButton(
+                        label: 'Semua',
+                        icon: Icons.looks_4_rounded,
+                        onTap: () => _sendCommand('monitor_profile_4'),
+                        busy: _busy,
+                        trusted: _isTrusted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _CommandButton(
+                        label: 'Hanya Vertikal',
+                        icon: Icons.looks_5_rounded,
+                        onTap: () => _sendCommand('monitor_profile_5'),
+                        busy: _busy,
+                        trusted: _isTrusted),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _CommandButton(
+                        label: 'Hanya Landscape',
+                        icon: Icons.looks_6_rounded,
+                        onTap: () => _sendCommand('monitor_profile_6'),
+                        busy: _busy,
+                        trusted: _isTrusted),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -4678,7 +4858,10 @@ class _CommandButton extends StatelessWidget {
     return OutlinedButton.icon(
       onPressed: busy || !trusted ? null : onTap,
       icon: Icon(icon),
-      label: Text(label),
+      label: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(label),
+      ),
     );
   }
 }
@@ -4770,7 +4953,7 @@ class _SectionCard extends StatelessWidget {
         color: _panelColor,
         border: Border.all(color: _panelBorder, width: 1.2),
       ),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4781,9 +4964,9 @@ class _SectionCard extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                 ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           const Divider(height: 1, color: _panelBorder),
-          const SizedBox(height: 13),
+          const SizedBox(height: 9),
           child,
         ],
       ),
